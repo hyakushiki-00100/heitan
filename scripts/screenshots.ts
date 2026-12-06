@@ -133,7 +133,8 @@ async function main(): Promise<void> {
         await ctx.close();
       }
     }
-    // 遠征の試作(index.html): 軍議 → 出陣 → 最初の出来事 → 終わりまで(いつも先頭の選択肢を選ぶ)
+    // 国盗り兵站の試作(index.html): 始め → 本城を選ぶ → 何か月か進めた所 → 結果
+    // 進め方: 毎月、本城と(あれば)陣の手前の砦から、陣へ・砦へ運べるだけ運び、月を進める
     for (const [device, opts] of [
       ['pc', { viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1 }],
       ['phone', { ...devices['iPhone 13 landscape'], viewport: { width: 750, height: 230 } }],
@@ -141,28 +142,29 @@ async function main(): Promise<void> {
     ] as const) {
       const ctx = await browser.newContext(opts);
       const p = await ctx.newPage();
-      p.on('pageerror', (e) => errors.push(`ex/${device}: ${e.message}`));
-      p.on('console', (m) => m.type() === 'error' && errors.push(`ex/${device}: ${m.text()}`));
+      p.on('pageerror', (e) => errors.push(`cq/${device}: ${e.message}`));
+      p.on('console', (m) => m.type() === 'error' && errors.push(`cq/${device}: ${m.text()}`));
       await p.goto(`${BASE}?seed=3`);
-      const name = (n: string) => `ex-${n}-${device}`;
-      await shoot(p, name('1-plan'), errors);
-      await p.click('[data-act="start"]');
-      await shoot(p, name('2-start'), errors);
-      let evShot = false;
-      for (let i = 0; i < 100 && !(await p.isVisible('[data-act="again"]')); i++) {
-        const ev = await p.$('[data-act^="c:"]:not([disabled])');
-        if (ev) {
-          if (!evShot) await shoot(p, name('3-event'), errors);
-          evShot = true;
-          await ev.click();
-          continue;
+      const name = (n: string) => `cq-${n}-${device}`;
+      await shoot(p, name('1-start'), errors);
+      const box = await p.locator('#map').boundingBox();
+      const clickCol = async (frac: number) => {
+        if (box) await p.mouse.click(box.x + box.width * frac, box.y + box.height / 2);
+      };
+      await clickCol(0.06);
+      await shoot(p, name('2-home'), errors);
+      for (let m = 0; m < 40 && !(await p.isVisible('#result:not([hidden])')); m++) {
+        await clickCol(0.06);
+        for (let i = 0; i < 6; i++) {
+          const btn = await p.$('#panel .act:not([disabled])');
+          if (!btn) break;
+          await btn.click();
         }
-        const go = await p.$('[data-act^="go:"]');
-        if (!go) break;
-        await go.click();
+        if (m === 2) await shoot(p, name('3-month2'), errors);
+        await p.click('#btn-next');
       }
-      if (!(await p.isVisible('[data-act="again"]'))) errors.push(`ex/${device}: 終わりまで進めなかった`);
-      await shoot(p, name('4-end'), errors);
+      if (!(await p.isVisible('#result:not([hidden])'))) errors.push(`cq/${device}: 結果まで進めなかった`);
+      await shoot(p, name('4-result'), errors);
       await ctx.close();
     }
     await browser.close();

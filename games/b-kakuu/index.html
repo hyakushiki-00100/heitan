@@ -4,26 +4,25 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>兵糧奉行(試作)</title>
-  <link rel="stylesheet" href="./src/ex/style.css" />
+  <link rel="stylesheet" href="./src/cq/style.css" />
 </head>
 <body>
-  <!-- 上の帯: いちばん大事な「あと何日分」と米の量。文字はできるだけ少なく -->
-  <header id="hud">
-    <div id="hud-days" class="days"></div>
-    <div class="food">
-      <div id="hud-food-text"></div>
-      <div class="bar"><div id="hud-food-bar"></div></div>
-    </div>
-    <div id="hud-units"></div>
-    <div id="hud-phase"></div>
+  <!-- 上の帯: 目的(敵城まであと何国)・暦・手持ち -->
+  <header id="top">
+    <span id="goal"></span>
+    <span id="cal"></span>
+    <span class="res"><span id="r-rice"></span><span id="r-porters"></span><span id="r-soldiers"></span></span>
   </header>
   <main>
-    <div id="map-wrap"><canvas id="map"></canvas></div>
+    <!-- 左: 選んだ拠点でできること -->
     <aside id="side">
-      <p id="toast" class="toast"></p>
+      <p id="teach" class="teach" hidden></p>
       <div id="panel"></div>
+      <button id="btn-next" type="button" class="next"></button>
     </aside>
+    <div id="map-wrap"><canvas id="map"></canvas></div>
   </main>
-  <script type="module" src="./src/ex/main.ts"></script>
+  <div id="result" hidden><div class="result-box" id="result-box"></div></div>
+  <script type="module" src="./src/cq/main.ts"></script>
 </body>
 </html>
