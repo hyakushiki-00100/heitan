@@ -17,6 +17,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const outDir = root + 'out/screenshots/';
 const PORT = 4179;
 const BASE = `http://localhost:${PORT}/`;
+/** D 登山の試作 */
+const PORT_D = 4185;
+const BASE_D = `http://localhost:${PORT_D}/`;
 
 /** 作品ごとのシナリオのIDと、撤退が始まる日(games/作品/data/ の scenario-○○.json から集める) */
 function scenarioIds(game: string): { id: string; goalDays: number }[] {
@@ -67,14 +70,17 @@ async function shoot(p: Page, name: string, errors: string[]): Promise<void> {
 
 async function main(): Promise<void> {
   execSync('npx vite build games/b-kakuu', { cwd: root, stdio: 'ignore' });
+  execSync('npx vite build games/d-tozan', { cwd: root, stdio: 'ignore' });
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const server = spawn('npx', ['vite', 'preview', 'games/b-kakuu', '--port', String(PORT), '--strictPort'], { cwd: root, stdio: 'ignore' });
+  const serverD = spawn('npx', ['vite', 'preview', 'games/d-tozan', '--port', String(PORT_D), '--strictPort'], { cwd: root, stdio: 'ignore' });
   const errors: string[] = [];
   try {
     for (let i = 0; i < 50; i++) {
       try {
         await fetch(BASE);
+        await fetch(BASE_D);
         break;
       } catch {
         await new Promise((r) => setTimeout(r, 200));
@@ -167,9 +173,40 @@ async function main(): Promise<void> {
       await shoot(p, name('4-result'), errors);
       await ctx.close();
     }
+    // D 登山の試作(games/d-tozan): 計画 → 指示 → 20日後 → シーズンの終わり
+    for (const [device, opts] of [
+      ['pc', { viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1 }],
+      ['phone', { ...devices['iPhone 13 landscape'], viewport: { width: 750, height: 230 } }],
+      ['portrait', { ...devices['iPhone 13'], viewport: { width: 390, height: 600 } }],
+    ] as const) {
+      const ctx = await browser.newContext(opts);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(`d/${device}: ${e.message}`));
+      p.on('console', (m) => m.type() === 'error' && errors.push(`d/${device}: ${m.text()}`));
+      await p.goto(`${BASE_D}?seed=5`);
+      const name = (n: string) => `d-${n}-${device}`;
+      await shoot(p, name('1-plan'), errors);
+      await p.click('#btn-start');
+      const set = async (i: number, o: string) => {
+        const bs = await p.locator(`[data-o="${o}"]`).all();
+        if (bs[i]) await bs[i].click();
+      };
+      await set(0, 'scout');
+      await set(1, 'work');
+      await set(2, 'camp');
+      await set(3, 'carry');
+      await shoot(p, name('2-orders'), errors);
+      for (let i = 0; i < 4; i++) await p.click('#btn-5');
+      await shoot(p, name('3-mid'), errors);
+      for (let i = 0; i < 40 && !(await p.isVisible('#sheet:not([hidden])')); i++) await p.click('#btn-5');
+      if (!(await p.isVisible('#sheet:not([hidden])'))) errors.push(`d/${device}: シーズンの終わりまで進めなかった`);
+      await shoot(p, name('4-end'), errors);
+      await ctx.close();
+    }
     await browser.close();
   } finally {
     server.kill();
+    serverD.kill();
   }
   const files = readdirSync(outDir).sort();
   console.log(`out/screenshots/ に ${files.length} 枚:\n  ` + files.join('\n  '));
