@@ -185,7 +185,11 @@ async function main(): Promise<void> {
       p.on('console', (m) => m.type() === 'error' && errors.push(`d/${device}: ${m.text()}`));
       await p.goto(`${BASE_D}?seed=5`);
       const name = (n: string) => `d-${n}-${device}`;
-      await shoot(p, name('1-plan'), errors);
+      // 計画の4段階(募集・山・選抜・予算)を順に撮ってから出発
+      for (const st of ['0', '1', '2', '3']) {
+        await p.click(`[data-step="${st}"]`);
+        await shoot(p, name(`1-plan${st}`), errors);
+      }
       await p.click('#btn-start');
       const set = async (i: number, o: string) => {
         const bs = await p.locator(`[data-o="${o}"]`).all();

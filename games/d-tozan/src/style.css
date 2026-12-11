@@ -75,3 +75,32 @@ main { flex: 1; min-height: 0; display: flex; }
   .bars { display: none; }
   .go button { min-height: 34px; font-size: 14px; }
 }
+/* 計画(募集・山・選抜・予算) */
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.tabs button, .nav button, .months button, .card button, .chip button, #btn-auto { font: inherit; font-size: 13px; min-height: 32px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; padding: 2px 8px; }
+.tabs button.on, .months button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.nav { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; }
+.nav .primary { margin-top: 0; min-height: 36px; font-size: 14px; }
+.card { display: block; width: 100%; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 5px 8px; margin: 4px 0; font: inherit; font-size: 13px; }
+.card.pick { cursor: pointer; }
+.card.pick.on { border: 2px solid var(--accent); background: #eef4fa; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { border: 1px solid var(--line); border-radius: 12px; padding: 1px 4px 1px 8px; background: #fff; font-size: 12px; display: inline-flex; align-items: center; gap: 2px; }
+.chip button { min-height: 22px; padding: 0 5px; border: none; }
+.mt { margin: 6px 0; }
+.routes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 3px; }
+.route { font: inherit; font-size: 12px; text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 4px 6px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
+.route.on { border: 2px solid var(--accent); background: #eef4fa; }
+.route b { font-size: 14px; }
+.tags i { font-style: normal; font-size: 11px; color: #fff; background: #9a3b1e; border-radius: 3px; padding: 0 4px; margin-right: 3px; }
+.months { display: flex; flex-wrap: wrap; gap: 3px; }
+.months button { display: flex; flex-direction: column; align-items: center; min-width: 58px; }
+.months small { font-size: 10px; }
+.money { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.money td { border-bottom: 1px solid #e1e7ec; padding: 2px 4px; }
+.money td:last-child { text-align: right; }
+.stat { font-size: 11px; color: var(--ink-2); margin: 2px 0; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .stat { display: none; }
+  .routes { grid-template-columns: repeat(3, 1fr); }
+}
