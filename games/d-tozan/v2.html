@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>凍牙峰(試作)</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header id="top">
+    <span id="title"></span>
+    <span id="days"></span>
+    <span id="wx" class="wx"></span>
+  </header>
+  <p id="teach" class="teach" hidden></p>
+  <main>
+    <div id="map-wrap"><canvas id="map"></canvas></div>
+    <aside id="side">
+      <div id="members"></div>
+      <p id="log" class="log"></p>
+      <div class="go"><button id="btn-day" type="button">1日進む</button><button id="btn-5" type="button">5日進む</button></div>
+    </aside>
+  </main>
+  <div id="sheet" class="sheet" hidden><div class="sheet-box" id="sheet-box"></div></div>
+  <script type="module" src="./src/v2.ts"></script>
+</body>
+</html>

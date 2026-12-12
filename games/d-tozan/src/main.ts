@@ -1,418 +1,574 @@
 /**
- * 登山遠征(D 登山)の試作 2版の画面。
- * 計画: ①隊員の募集 ②山・ルート・月 ③隊員の選抜 ④予算 → 作戦: 山の断面と、隊員ごとの指示
+ * D 登山 v3a の画面: 俯瞰の地図・隊ごとの命令・積み替え・時間の進行/停止・計画と結果。
+ * 設計: docs/d-v3-design.md
  */
 import {
-  ITEMS,
-  ITEM_NAME,
-  ITEM_PRICE,
-  MOUNTAINS,
-  ORDER_NAME,
-  SEG_INFO,
-  STAT_NAME,
-  WEATHER_NAME,
-  advanceDay,
-  attackChance,
-  attackRisk,
-  budget,
-  chooseMonth,
-  chooseRoute,
-  createClimb,
-  dismiss,
-  lastNode,
-  monthNote,
-  nextYear,
-  planCost,
-  recruit,
-  routeTags,
-  seasonDays,
-  setOrder,
-  startSeason,
-  suggestBuy,
-  toggleParty,
-  topCamp,
-  type ClimbState,
-  type Item,
-  type Member,
-  type Order,
-  type StatKey,
-  type Stock,
-  type Weather,
+  EDGE_KIT,
+  EDGE_NAME,
+  X_ITEMS,
+  X_ITEM_KG,
+  X_ITEM_NAME,
+  X_ITEM_PRICE,
+  X_STAT_NAME,
+  X_WEATHER_NAME,
+  clock,
+  confirmEdge,
+  createExpedition,
+  dayOf,
+  edge,
+  edgeKitNeed,
+  edgesOf,
+  finishX,
+  garbageKg,
+  moveMember,
+  newTeam,
+  node,
+  orderAttack,
+  orderCollect,
+  orderMove,
+  orderPitch,
+  orderScout,
+  orderStop,
+  orderStrike,
+  orderWork,
+  other,
+  pathTo,
+  planCostX,
+  setHome,
+  setLeader,
+  startExpedition,
+  stockKg,
+  suggestBuyX,
+  summitRouteReady,
+  team,
+  teamCap,
+  teamKg,
+  teamMembers,
+  teamName,
+  tempAt,
+  tickX,
+  transfer,
+  weatherToday,
+  weatherTomorrow,
+  type XItem,
+  type XNode,
+  type XStat,
+  type XState,
+  type XStock,
+  type XTeam,
 } from '@hyoro/core';
 import { loadJson, saveJson } from '@hyoro/platform';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const canvas = $<HTMLCanvasElement>('map');
-const ctx = canvas.getContext('2d')!;
+const svg = document.getElementById('map') as unknown as SVGSVGElement;
+const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const SAVE = 'climb3:save';
 
 function pickSeed(): number {
   const q = Number(new URLSearchParams(location.search).get('seed'));
   return Number.isInteger(q) && q > 0 ? q : 1 + Math.floor(Math.random() * 99999);
 }
-let s: ClimbState = createClimb(pickSeed());
-/** 計画の段階(0 募集 1 山 2 選抜 3 予算) */
-let step = 0;
-let buy: Stock = suggestBuy(s);
-let tutorial = !loadJson<boolean>('climb:taught', false, (v): v is boolean => typeof v === 'boolean');
+const isState = (v: unknown): v is XState => typeof v === 'object' && v !== null && (v as XState).phase === 'run' && Array.isArray((v as XState).teams);
 
-const STATS: StatKey[] = ['climb', 'wall', 'scout', 'carry', 'evade', 'lead'];
-const statLine = (m: Member) => STATS.map((k) => `${STAT_NAME[k]}${m.stats[k]}`).join(' ');
+let s: XState = createExpedition(pickSeed());
+let buy: XStock = suggestBuyX(s);
+let saved: XState | null = loadJson<XState | null>(SAVE, null, (v): v is XState | null => v === null || isState(v));
+let sel: { kind: 'team' | 'node'; id: string } = { kind: 'team', id: 't1' };
+let target: { kind: 'scout' | 'work' | 'move' | 'collect'; team: string } | null = null;
+let running = false;
+let speed = 1;
+let split = new Set<string>();
+let lastLog = 0;
+let hint = '';
 
-// ---- 山の断面 ----
-function resize(): void {
-  const r = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(r.width * dpr));
-  canvas.height = Math.max(1, Math.round(r.height * dpr));
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  draw();
-}
-function nodePos(w: number, h: number, i: number): { x: number; y: number } {
-  const nodes = s.route.nodes;
-  const n = nodes.length - 1;
-  const lo = nodes[0]!.alt - 300;
-  const hi = nodes[n]!.alt + 200;
-  return { x: 40 + (i / n) * (w - 80), y: h - 30 - ((nodes[i]!.alt - lo) / (hi - lo)) * (h - 60) };
-}
-const short: Record<Item, string> = { food: '食', tent: 'テ', rope: '攀', wallkit: '壁' };
-function draw(): void {
-  const r = canvas.getBoundingClientRect();
-  const w = r.width;
-  const h = r.height;
-  if (w < 2) return;
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, '#cfe0ef');
-  g.addColorStop(1, '#f2f5f8');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  const n = s.route.nodes.length;
-  const pts = Array.from({ length: n }, (_, i) => nodePos(w, h, i));
-  ctx.beginPath();
-  ctx.moveTo(0, h);
-  ctx.lineTo(0, pts[0]!.y + 20);
-  pts.forEach((p) => ctx.lineTo(p.x, p.y));
-  ctx.lineTo(w, pts[n - 1]!.y + 40);
-  ctx.lineTo(w, h);
-  ctx.closePath();
-  ctx.fillStyle = '#dfe5ea';
-  ctx.fill();
-  ctx.strokeStyle = '#8a97a3';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const small = h < 260;
-  const climbing = s.phase !== 'plan';
-  s.route.segments.forEach((seg, i) => {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
-    const st = climbing ? s.seg[i]! : { state: 'unknown' as const, progress: 0 };
-    const line = (x1: number, y1: number, x2: number, y2: number, color: string, wd: number, dash: number[]) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = wd;
-      ctx.setLineDash(dash);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    };
-    if (st.state === 'fixed') line(a.x, a.y, b.x, b.y, '#1f4e79', 5, []);
-    else {
-      line(a.x, a.y, b.x, b.y, st.state === 'scouted' ? '#52606d' : '#b8c2cc', 2.5, [6, 5]);
-      if (seg.length > 0 && st.progress > 0) {
-        const f = st.progress / seg.length;
-        line(a.x, a.y, a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, '#d08a1a', 5, []);
-      }
-    }
-    const info = SEG_INFO[seg.kind];
-    const danger = [seg.kind === 'wall' ? '壁' : '', info.avalanche ? '雪崩' : '', info.slip ? '滑落' : '', info.windy && seg.kind !== 'summit' ? '突風' : ''].filter(Boolean).join('・');
-    const pct = st.state !== 'fixed' && seg.length > 0 && st.progress > 0 ? ` ${Math.floor((st.progress / seg.length) * 100)}%` : '';
-    const label = small ? pct.trim() : `${info.name}${danger ? `(${danger})` : ''}${st.state === 'unknown' && climbing ? '・未偵察' : ''}${pct}`;
-    ctx.font = `${small ? 11 : 12}px sans-serif`;
-    ctx.fillStyle = danger ? '#9a3b1e' : '#52606d';
-    if (label) ctx.fillText(label, (a.x + b.x) / 2 + 18, (a.y + b.y) / 2 + 14);
-  });
-  pts.forEach((p, i) => {
-    const node = s.route.nodes[i]!;
-    const last = i === n - 1;
-    if (last) {
-      ctx.fillStyle = s.summited && climbing ? '#b3261e' : '#52606d';
-      ctx.fillRect(p.x - 1, p.y - 26, 2, 24);
-      ctx.beginPath();
-      ctx.moveTo(p.x + 1, p.y - 26);
-      ctx.lineTo(p.x + 16, p.y - 21);
-      ctx.lineTo(p.x + 1, p.y - 16);
-      ctx.fill();
-    } else {
-      const has = climbing && s.camp[i];
-      ctx.fillStyle = has ? '#f2a43a' : 'rgba(255,255,255,0.6)';
-      ctx.strokeStyle = '#1f2933';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash(has ? [] : [3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(p.x - 12, p.y);
-      ctx.lineTo(p.x, p.y - 16);
-      ctx.lineTo(p.x + 12, p.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillStyle = '#1f2933';
-    ctx.fillText(node.name, p.x, p.y + 12);
-    if (!small) {
-      ctx.font = '11px sans-serif';
-      ctx.fillStyle = '#52606d';
-      ctx.fillText(`${node.alt}m`, p.x, p.y + 25);
-    }
-    if (climbing && !last && s.camp[i]) {
-      const st = s.stock[i]!;
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillStyle = st.food < 3 && i > 0 ? '#b3261e' : '#2f6b3a';
-      ctx.fillText(ITEMS.filter((k) => st[k] > 0 || k === 'food').map((k) => `${short[k]}${st[k]}`).join(' '), p.x, p.y - 26);
-    }
-  });
-  if (!climbing) return;
-  const at: Record<number, Member[]> = {};
-  for (const m of s.members) if (!m.gone) (at[m.at] ??= []).push(m);
-  for (const [i, ms] of Object.entries(at)) {
-    const p = pts[Number(i)]!;
-    ms.forEach((m, k) => {
-      const x = p.x - (ms.length - 1) * 9 + k * 18;
-      const y = p.y - 46;
-      const r = m.hp / m.maxHp;
-      ctx.fillStyle = r <= 0.25 ? '#b3261e' : r <= 0.6 ? '#d08a1a' : '#1f4e79';
-      ctx.beginPath();
-      ctx.arc(x, y, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fff';
-      ctx.font = 'bold 10px sans-serif';
-      ctx.fillText(m.name[0]!, x, y + 0.5);
-    });
-  }
-}
-
-// ---- 作戦: 隊員 ----
-const ORDERS: Order[] = ['scout', 'work', 'camp', 'carry', 'rest', 'down', 'attack'];
-const bar = (v: number, max: number, cls = '') => `<div class="bar ${cls}"><div style="width:${Math.max(0, Math.min(100, (v / max) * 100))}%"></div></div>`;
-
-function memberHtml(m: Member): string {
-  if (m.gone) return `<div class="m gone"><h3>${m.name}<small>LV${m.lv}</small></h3><div class="where">${m.gone}</div></div>`;
-  const node = s.route.nodes[m.at]!.name;
-  const acc = s.route.nodes[m.acclim]!.name;
-  const last = lastNode(s);
-  const loadTxt = ITEMS.filter((k) => m.load[k] > 0).map((k) => `${short[k]}${m.load[k]}`).join(' ');
-  const btns = ORDERS.map((o) => {
-    let label = ORDER_NAME[o];
-    let cls = m.order === o ? 'on' : '';
-    if (o === 'attack' && s.camp[last - 1] && m.at === last - 1) {
-      label += ` ${Math.round(attackChance(s, m) * 100)}%・危${Math.round(attackRisk(s, m) * 100)}%`;
-      if (attackRisk(s, m) >= 0.2) cls += ' risk';
-    }
-    if (o === 'carry') label += `→${s.route.nodes[Math.max(1, Math.min(m.carryTo, Math.max(1, topCamp(s))))]!.name}`;
-    return `<button type="button" class="${cls}" data-m="${m.id}" data-o="${o}">${label}</button>`;
-  }).join('');
-  return (
-    `<div class="m"><h3>${m.name}<small>LV${m.lv}</small></h3>` +
-    `<div class="where">${node}・順応${acc}${loadTxt ? `・荷 ${loadTxt}` : ''}</div>` +
-    `<div class="bars"><span>体力</span>${bar(m.hp, m.maxHp, m.hp < m.maxHp * 0.3 ? 'f' : '')}<span>満腹</span>${bar(m.full, 100)}<span>士気</span>${bar(m.morale, 100)}</div>` +
-    `<div class="stat">${statLine(m)}</div>` +
-    `<div class="ords">${btns}</div></div>`
+// ---------------- 計画 ----------------
+const STATS: XStat[] = ['climb', 'wall', 'scout', 'carry', 'lead'];
+function showPlan(): void {
+  const cost = planCostX(buy);
+  const kg = Math.round(stockKg(buy));
+  $('sheet-box').innerHTML = `
+    <h1>${esc(s.mountain.name)}(${node(s, 'S').alt}m)へ</h1>
+    <p>隊員8人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します。山に残したテント・道具・物資はゴミになり、罰金です。</p>
+    <p class="k">進め方: 隊を分ける → 探査で道を見つける → 道を確定する → 道具を使って工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
+    ${saved ? `<p><button id="resume" class="primary" type="button">続きから(${dayOf(saved.min)}日目)</button></p>` : ''}
+    <h3>隊員</h3>
+    <div class="roster">${s.members.map((m) => `<div><b>${esc(m.name)}</b><br>${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</div>`).join('')}</div>
+    <h3>買い物(お金 ${s.money})</h3>
+    <div class="buy">${X_ITEMS.map((k) => `<span>${X_ITEM_NAME[k]}<span class="k"> ${X_ITEM_KG[k]}kg・${X_ITEM_PRICE[k]}${k === 'pack' ? '・6食分' : ''}</span></span><button class="small" data-b="${k}" data-d="-${k === 'pack' ? 5 : 1}" type="button">−</button><span class="n">${buy[k]}</span><button class="small" data-b="${k}" data-d="${k === 'pack' ? 5 : 1}" type="button">+</button>`).join('')}</div>
+    <p>合計 <b class="${cost > s.money ? 'warn' : ''}">${cost}</b> / ${s.money}・重さ ${kg}kg <button id="sug" class="small quiet" type="button">おすすめに戻す</button></p>
+    <p class="k">食料は1人1日3食(パック1つで6食)。8人なら1日に4パック。工作には固定ロープ(雪・氷・岩)と登壁具(壁)を使います。</p>
+    <p><button id="go" class="primary" type="button" ${cost > s.money ? 'disabled' : ''}>BCへ出発</button></p>`;
+  $('sheet').hidden = false;
+  document.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const k = b.dataset.b as XItem;
+      buy[k] = Math.max(0, buy[k] + Number(b.dataset.d));
+      showPlan();
+    }),
   );
-}
-
-function teach(): string {
-  if (!tutorial || s.phase !== 'climb') return '';
-  if (!s.members.some((m) => m.order !== 'rest')) return '隊員ごとに指示を選んで「1日進む」。まず誰かに「偵察」、誰かに「工作」';
-  if (s.day < 8 && s.seg[0]!.state !== 'fixed') return '工作が終わると道が実線に。次は「設営」でC1を作る(テントを使う)';
-  if (topCamp(s) >= 1 && s.stock[1]!.food < 3) return 'キャンプの食料が少ない。「荷上げ」で下から運ぶ';
-  if (s.members.some((m) => !m.gone && m.hp < m.maxHp * 0.3)) return '赤い隊員は体力が少ない。「休む」か「下山」';
-  return '';
-}
-
-function render(): void {
-  $('title').textContent = `${s.mountain.name} ${s.route.name} ・ ${s.year}年目`;
-  const left = seasonDays(s) - s.day;
-  $('days').innerHTML = s.phase === 'climb' ? `${s.day}日目 ・ 残り<b>${left}</b>日` : '';
-  $('wx').innerHTML =
-    s.phase === 'climb'
-      ? '予報 ' +
-        s.weather
-          .slice(0, 5)
-          .map((w: Weather, i) => `<span class="${i === 0 ? 'today ' : ''}${w === 'wind' ? 'storm' : w === 'snow' ? 'bad' : ''}">${WEATHER_NAME[w]}</span>`)
-          .join('')
-      : '';
-  const tt = teach();
-  $('teach').textContent = tt;
-  $('teach').hidden = !tt;
-  $('members').innerHTML = s.phase === 'climb' ? s.members.map(memberHtml).join('') : '';
-  document.querySelectorAll<HTMLButtonElement>('[data-o]').forEach((b) => {
-    b.onclick = () => {
-      const m = s.members.find((x) => x.id === b.dataset.m)!;
-      const o = b.dataset.o as Order;
-      let to: number | undefined;
-      if (o === 'carry') to = m.order === 'carry' ? (m.carryTo >= Math.max(1, topCamp(s)) ? 1 : m.carryTo + 1) : Math.max(1, topCamp(s));
-      setOrder(s, m.id, o, to);
-      render();
-    };
+  $('sug').addEventListener('click', () => {
+    buy = suggestBuyX(s);
+    showPlan();
   });
-  $('log').textContent = s.log
-    .filter((l) => l.day >= s.day - 1)
-    .map((l) => l.text)
-    .join(' / ');
-  renderSheet();
-  draw();
+  $('go').addEventListener('click', () => {
+    const r = startExpedition(s, buy);
+    if (!r.ok) return alertHint(r.error!);
+    $('sheet').hidden = true;
+    sel = { kind: 'team', id: 't1' };
+    render();
+  });
+  document.getElementById('resume')?.addEventListener('click', () => {
+    s = saved!;
+    saved = null;
+    lastLog = s.log.length;
+    $('sheet').hidden = true;
+    sel = { kind: 'team', id: s.teams[0]!.id };
+    render();
+  });
 }
 
-function stepDays(days: number): void {
-  for (let d = 0; d < days && s.phase === 'climb'; d++) {
-    const n = s.log.length;
-    advanceDay(s);
-    if (s.log.slice(n).some((l) => /隊を去った|頂上|高度障害|雪崩/.test(l.text))) break;
+// ---------------- 結果 ----------------
+function showResult(): void {
+  const r = s.result!;
+  saveJson(SAVE, null);
+  $('sheet-box').innerHTML = `
+    <h1>${r.summit ? '登頂成功' : '登頂ならず'}</h1>
+    <p class="big">${r.days}日・ゴミ ${r.garbageKg}kg・罰金 ${r.fine}</p>
+    <p>${r.summit ? `頂上に立った隊員: ${esc(r.summiters.join('・'))}` : '頂上には届かなかった。'}${r.gone.length ? `<br><span class="warn">BCに戻れず隊を去った隊員: ${esc(r.gone.join('・'))}</span>` : ''}</p>
+    <p class="k">持ち帰った使い残し ${r.surplusKg}kg(罰金はないが、買ったお金は戻らない)</p>
+    <h3>作戦日誌</h3>
+    <ul class="journal">${r.journal.map((j) => `<li><b>${j.day}日目</b>${esc(j.text)}</li>`).join('')}</ul>
+    <p class="k">v3a の試作です。隊員の成長・年の持ち越し・事故・無線の返事は、これから入れます。</p>
+    <p><button id="again" class="primary" type="button">新しい遠征</button></p>`;
+  $('sheet').hidden = false;
+  $('again').addEventListener('click', () => {
+    s = createExpedition(pickSeed());
+    buy = suggestBuyX(s);
+    lastLog = 0;
+    showPlan();
+  });
+}
+
+// ---------------- 時間 ----------------
+function setRunning(v: boolean): void {
+  running = v;
+  $('btn-run').textContent = running ? '⏸ 止める' : '▶ 進める';
+  $('btn-run').classList.toggle('on', running);
+  if (!running && s.phase === 'run') saveJson(SAVE, s);
+}
+function step(): void {
+  if (!running || s.phase !== 'run') return;
+  // 夜(20:00〜5:00)は動く隊がいないので一気に飛ばす
+  let n = speed;
+  const hm = s.min % 1440;
+  if (hm >= 20 * 60 || hm < 5 * 60) n = 200;
+  for (let i = 0; i < n; i++) {
+    tickX(s);
+    const stop = s.log.slice(lastLog).some((l) => l.stop);
+    if (s.phase !== 'run') break;
+    if (stop) {
+      setRunning(false);
+      break;
+    }
+    const h = s.min % 1440;
+    if (n === 200 && h === 5 * 60) break;
+  }
+  if ((s.phase as XState['phase']) === 'done') {
+    setRunning(false);
+    render();
+    showResult();
+    return;
   }
   render();
 }
+setInterval(step, 180);
 
-// ---- 計画 ----
-const tabs = ['① 隊員の募集', '② 山・ルート', '③ 隊員の選抜', '④ 予算'];
-
-function planHtml(): string {
-  const head = `<h2>${s.year}年目の計画</h2><div class="tabs">${tabs.map((t, i) => `<button type="button" data-step="${i}" class="${i === step ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-  const nav = `<div class="nav">${step > 0 ? '<button type="button" data-step-go="-1">戻る</button>' : ''}${step < 3 ? '<button type="button" class="primary" data-step-go="1">次へ</button>' : ''}</div>`;
-  if (step === 0) {
-    const list = s.applicants
-      .map(
-        (m) =>
-          `<div class="card"><b>${m.name}</b> ${m.age}歳 LV1 <span class="note">体力${m.maxHp} 持久${m.endurance}</span><div class="note">${statLine(m)}</div>` +
-          `<button type="button" data-recruit="${m.id}" ${s.roster.length >= s.rules.maxRoster ? 'disabled' : ''}>登録する</button></div>`,
-      )
-      .join('');
-    const roster = s.roster.map((m) => `<span class="chip">${m.name} LV${m.lv}<button type="button" data-dismiss="${m.id}" title="登録を外す">×</button></span>`).join('');
-    return (
-      head +
-      `<p class="note">応募 ${s.applicants.length}人 ・ 登録 ${s.roster.length}/${s.rules.maxRoster}人(登録した人数だけ積立金が入る)</p>` +
-      list +
-      `<p class="note">登録隊員</p><div class="chips">${roster}</div>` +
-      nav
-    );
-  }
-  if (step === 1) {
-    const ms = MOUNTAINS.map((mt) => {
-      const routes = mt.routes
-        .map((r, i) => {
-          const t = routeTags(r);
-          const on = s.mountain.id === mt.id && s.route === r;
-          return `<button type="button" class="route ${on ? 'on' : ''}" data-route="${mt.id}:${i}"><b>${r.name}</b><span>標高差${t.rise}m・工作${t.work}</span><span class="tags">${t.tags.map((x) => `<i>${x}</i>`).join('')}</span></button>`;
-        })
-        .join('');
-      const done = s.firstSummits[mt.id];
-      return `<div class="mt"><b>${mt.name} ${mt.alt}m</b> <span class="note">作戦${mt.days}日${done ? `・${done}年目に初登頂` : ''}</span><div class="routes">${routes}</div></div>`;
-    }).join('');
-    const months = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1]
-      .map((mo) => `<button type="button" class="${s.month === mo ? 'on' : ''}" data-month="${mo}">${mo}月<small>${monthNote(mo)}</small></button>`)
-      .join('');
-    return head + ms + `<p class="note">出発の月</p><div class="months">${months}</div>` + nav;
-  }
-  if (step === 2) {
-    const list = s.roster
-      .map((m) => {
-        const on = s.party.includes(m.id);
-        return `<button type="button" class="card pick ${on ? 'on' : ''}" data-party="${m.id}"><b>${on ? '◉' : '○'} ${m.name}</b> LV${m.lv} ${m.age}歳 <span class="note">体力${m.maxHp} 持久${m.endurance} 登頂${m.record.summits}回</span><div class="note">${statLine(m)}</div></button>`;
-      })
-      .join('');
-    return head + `<p class="note">連れて行く隊員 ${s.party.length}/${s.rules.maxParty}人(1人ごとに渡航費用${s.rules.travelPerMember})</p>` + list + nav;
-  }
-  const c = planCost(s, buy);
-  const b = budget(s);
-  const rows = ITEMS.map(
-    (k) =>
-      `<div class="row"><span class="lbl">${ITEM_NAME[k]}</span><button type="button" data-buy="${k}:-">−</button><b>${buy[k]}</b><button type="button" data-buy="${k}:+">+</button><span class="note">単価${ITEM_PRICE[k]}</span></div>`,
-  ).join('');
-  return (
-    head +
-    `<p class="note">${s.mountain.name} ${s.route.name} ・ ${s.month}月出発 ・ ${s.party.length}人 ・ 作戦${seasonDays(s)}日</p>` +
-    rows +
-    `<div class="row"><button type="button" id="btn-auto">自動設定</button><span class="note">ルートと人数から目安を入れる</span></div>` +
-    `<table class="money"><tr><td>予算(繰越し${s.money}+協賛${s.rules.sponsor}+積立${s.roster.length * s.rules.dues})</td><td>${b}</td></tr>` +
-    `<tr><td>登山料・渡航費用</td><td>−${c.permit + c.travel}</td></tr><tr><td>物資</td><td>−${c.goods}</td></tr><tr><td>送料(${c.weight}kg)</td><td>−${c.ship}</td></tr>` +
-    `<tr><td><b>残り(翌年へ繰越し)</b></td><td><b style="color:${b - c.total < 0 ? '#b3261e' : '#2f6b3a'}">${b - c.total}</b></td></tr></table>` +
-    `<p class="note">BCより上に残した物資は1つ${s.rules.finePerItem}の罰金。期日にBCにいない隊員は遭難扱いで隊を去る</p>` +
-    nav +
-    `<button class="primary" id="btn-start" ${b - c.total < 0 || !s.party.length ? 'disabled' : ''}>作戦開始</button>`
-  );
-}
-
-function renderSheet(): void {
-  const box = $('sheet-box');
-  if (s.phase === 'plan') {
-    box.innerHTML = planHtml();
-    box.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => (b.onclick = () => ((step = Number(b.dataset.step)), render())));
-    box.querySelectorAll<HTMLButtonElement>('[data-step-go]').forEach((b) => (b.onclick = () => ((step = Math.max(0, Math.min(3, step + Number(b.dataset.stepGo)))), render())));
-    box.querySelectorAll<HTMLButtonElement>('[data-recruit]').forEach((b) => (b.onclick = () => (recruit(s, b.dataset.recruit!), render())));
-    box.querySelectorAll<HTMLButtonElement>('[data-dismiss]').forEach((b) => (b.onclick = () => (dismiss(s, b.dataset.dismiss!), render())));
-    box.querySelectorAll<HTMLButtonElement>('[data-route]').forEach((b) => {
-      b.onclick = () => {
-        const [mid, i] = b.dataset.route!.split(':');
-        chooseRoute(s, mid!, Number(i));
-        render();
-      };
-    });
-    box.querySelectorAll<HTMLButtonElement>('[data-month]').forEach((b) => (b.onclick = () => (chooseMonth(s, Number(b.dataset.month)), render())));
-    box.querySelectorAll<HTMLButtonElement>('[data-party]').forEach((b) => (b.onclick = () => (toggleParty(s, b.dataset.party!), render())));
-    box.querySelectorAll<HTMLButtonElement>('[data-buy]').forEach((b) => {
-      b.onclick = () => {
-        const [k, d] = b.dataset.buy!.split(':') as [Item, string];
-        const stepN = k === 'food' ? 10 : 1;
-        buy[k] = Math.max(0, buy[k] + (d === '+' ? stepN : -stepN));
-        render();
-      };
-    });
-    const auto = box.querySelector<HTMLButtonElement>('#btn-auto');
-    if (auto) auto.onclick = () => ((buy = suggestBuy(s)), render());
-    const start = box.querySelector<HTMLButtonElement>('#btn-start');
-    if (start) start.onclick = () => (startSeason(s, buy), render());
-    $('sheet').hidden = false;
-    return;
-  }
-  if (s.phase === 'over' && s.result) {
-    const r = s.result;
-    if (tutorial) {
-      tutorial = false;
-      saveJson('climb:taught', true);
+// ---------------- 地図 ----------------
+const P = (n: XNode, W: number, H: number) => [16 + (W - 32) * n.x, 16 + (H - 32) * n.y] as const;
+function contours(W: number, H: number): string {
+  const sum = s.mountain.nodes.find((n) => n.summit)!;
+  const [cx, cy] = [sum.x, sum.y];
+  let g = '';
+  const X = (x: number) => 16 + (W - 32) * x;
+  const Y = (y: number) => 16 + (H - 32) * y;
+  g += `<path d="M${X(0.05)} ${Y(1.02)} Q${X(0.18)} ${Y(0.8)} ${X(0.3)} ${Y(0.7)} Q${X(0.36)} ${Y(0.8)} ${X(0.46)} ${Y(1.02)}Z" fill="var(--ice)"/>`;
+  for (let lv = 4500; lv <= 6750; lv += 250) {
+    const r = (sum.alt - lv) / 3110;
+    let d = '';
+    for (let i = 0; i <= 72; i++) {
+      const th = (i / 72) * Math.PI * 2;
+      const rr = r * (1 + 0.13 * Math.sin(3 * th + 1) + 0.06 * Math.sin(5 * th + lv / 300));
+      d += `${i ? 'L' : 'M'}${X(cx + rr * Math.cos(th) * 0.95).toFixed(1)} ${Y(cy + rr * Math.sin(th) * 1.05).toFixed(1)}`;
     }
-    const canNext = s.year < s.rules.maxYears;
-    box.innerHTML =
-      `<h2>${s.year}年目 ${s.mountain.name} ${r.summited ? '登頂!' : '登頂ならず'}</h2><ul class="res">` +
-      `<li>BCに戻った隊員 ${r.back}人</li>` +
-      r.lost.map((x) => `<li style="color:#b3261e">${x.name}: ${x.why}</li>`).join('') +
-      `<li>残した物資 ${r.left}個 → 罰金 ${r.fine}</li>` +
-      `<li>手持ち(翌年へ繰越し) ${s.money}</li></ul>` +
-      `<p class="note">隊員の能力とLVは次の年へ持ち越す</p>` +
-      (canNext ? `<button class="primary" id="btn-next">${s.year + 1}年目の計画へ</button>` : `<p>${s.rules.maxYears}年の遠征が終わった</p>`) +
-      ' <button class="primary" id="btn-new" style="background:#52606d">はじめから</button>';
-    const nx = box.querySelector<HTMLButtonElement>('#btn-next');
-    if (nx)
-      nx.onclick = () => {
-        nextYear(s);
-        step = 0;
-        buy = suggestBuy(s);
-        render();
-      };
-    $('btn-new').onclick = () => {
-      s = createClimb(1 + Math.floor(Math.random() * 99999));
-      step = 0;
-      buy = suggestBuy(s);
-      render();
-    };
-    $('sheet').hidden = false;
-    return;
+    const bold = lv % 500 === 0;
+    g += `<path d="${d}Z" fill="none" stroke="var(--rock)" stroke-width="${bold ? 1.5 : 0.7}" opacity="${bold ? 0.9 : 0.55}"/>`;
+    if (bold) {
+      const lx = X(cx + r * 0.95 * Math.cos(2.4));
+      const ly = Y(cy + r * 1.05 * Math.sin(2.4));
+      if (lx > 30 && ly > 20 && ly < H - 10) g += `<text x="${lx}" y="${ly}" text-anchor="middle" style="fill:var(--sub);font-size:11px">${lv}</text>`;
+    }
   }
-  $('sheet').hidden = true;
+  return g;
 }
 
-$('btn-day').onclick = () => stepDays(1);
-$('btn-5').onclick = () => stepDays(5);
-new ResizeObserver(() => resize()).observe($('map-wrap'));
+function validTargets(): Set<string> {
+  const out = new Set<string>();
+  if (!target) return out;
+  const t = team(s, target.team);
+  if (!t) return out;
+  const at = t.at;
+  if (target.kind === 'move') {
+    const from = at ?? t.pos!.to;
+    for (const n of s.mountain.nodes) if (s.nodes[n.id]!.seen && n.id !== at && (n.id === from || pathTo(s, t, from, n.id))) out.add(n.id);
+    return out;
+  }
+  if (!at) {
+    if (target.kind === 'work' && t.pos) out.add(edge(s, t.pos.edge).b);
+    return out;
+  }
+  for (const e of edgesOf(s, at)) {
+    const es = s.edges[e.id]!;
+    const nx = other(e, at);
+    if (target.kind === 'scout' && es.know === 'unknown') out.add(nx);
+    if (target.kind === 'work' && es.know === 'confirmed' && e.a === at && es.prog < 1) out.add(nx);
+    if (target.kind === 'collect' && es.kits > 0) out.add(nx);
+  }
+  return out;
+}
+
+function drawMap(): void {
+  const W = svg.clientWidth;
+  const H = svg.clientHeight;
+  if (!W || !H) return;
+  let g = contours(W, H);
+  const ok = validTargets();
+  // 道
+  for (const e of s.mountain.edges) {
+    const es = s.edges[e.id]!;
+    const A = node(s, e.a);
+    const B = node(s, e.b);
+    const na = s.nodes[e.a]!;
+    const nb = s.nodes[e.b]!;
+    if (es.know === 'unknown' && !(na.visited || nb.visited)) continue;
+    if (!na.seen || !nb.seen) continue;
+    const [x1, y1] = P(A, W, H);
+    const [x2, y2] = P(B, W, H);
+    if (es.know === 'unknown') g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--grey)" stroke-width="2" stroke-dasharray="2 5"/>`;
+    else if (es.dead) {
+      g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--grey)" stroke-width="2" stroke-dasharray="7 5"/>`;
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      g += `<path d="M${mx - 6} ${my - 6} l12 12 m0 -12 l-12 12" stroke="var(--red)" stroke-width="2.5"/>`;
+    } else if (es.know === 'scouted') g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--blue)" stroke-width="2.5" stroke-dasharray="7 5"/>`;
+    else {
+      g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="2.5"/>`;
+      if (es.prog > 0) g += `<line x1="${x1}" y1="${y1}" x2="${x1 + (x2 - x1) * es.prog}" y2="${y1 + (y2 - y1) * es.prog}" stroke="var(--red)" stroke-width="5" stroke-linecap="round"/>`;
+    }
+  }
+  // 地点
+  for (const n of s.mountain.nodes) {
+    const ns = s.nodes[n.id]!;
+    if (!ns.seen) continue;
+    const [x, y] = P(n, W, H);
+    const on = sel.kind === 'node' && sel.id === n.id;
+    if (ok.has(n.id)) g += `<circle cx="${x}" cy="${y}" r="15" fill="none" stroke="var(--red)" stroke-width="3" stroke-dasharray="4 3"/>`;
+    if (ns.tents > 0 || n.base) g += `<path d="M${x - 11} ${y + 1} L${x} ${y - 16} L${x + 11} ${y + 1}Z" fill="${on ? 'var(--red)' : 'var(--tent)'}" stroke="var(--ink)" stroke-width="1.5"/>`;
+    else g += `<circle cx="${x}" cy="${y}" r="${on ? 7 : 5}" fill="${on ? 'var(--red)' : ns.visited ? 'var(--bg)' : 'var(--line)'}" stroke="var(--ink)" stroke-width="2"/>`;
+    const stockN = X_ITEMS.reduce((a, k) => a + ns.stock[k], 0);
+    if (stockN > 0 && !n.base) g += `<rect x="${x + 6}" y="${y + 3}" width="9" height="9" fill="var(--blue)" stroke="var(--bg)"/>`;
+    const label = n.summit ? `頂上 ${n.alt}m` : ns.visited ? `${n.base ? 'BC' : n.name}${ns.tents ? ` ⛺${ns.tents}` : ''} ${n.alt}m` : '?';
+    g += `<text x="${n.base ? x - 24 : x + 14}" y="${n.base ? y + 26 : y - 6}" style="${n.base || n.summit || ns.tents ? 'font-weight:700' : 'fill:var(--sub)'}">${esc(label)}</text>`;
+    g += `<circle class="hit" data-n="${n.id}" cx="${x}" cy="${y}" r="18" fill="transparent"/>`;
+  }
+  // 隊
+  const atCount: Record<string, number> = {};
+  for (const t of s.teams) {
+    let x: number;
+    let y: number;
+    if (t.at) {
+      [x, y] = P(node(s, t.at), W, H);
+      const k = (atCount[t.at] = (atCount[t.at] ?? 0) + 1) - 1;
+      x -= 30 + k * 28;
+      y += 4;
+    } else {
+      const [x1, y1] = P(node(s, t.pos!.from), W, H);
+      const [x2, y2] = P(node(s, t.pos!.to), W, H);
+      x = x1 + (x2 - x1) * t.pos!.t;
+      y = y1 + (y2 - y1) * t.pos!.t;
+    }
+    const on = sel.kind === 'team' && sel.id === t.id;
+    g += `<g class="hit" data-t="${t.id}"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 28}" stroke="var(--ink)" stroke-width="2"/><path d="M${x} ${y - 28} h22 l-5 7 5 7 h-22z" fill="${on ? 'var(--red)' : 'var(--ink)'}"/><text x="${x + 5}" y="${y - 17}" style="fill:var(--bg);stroke:none;font-weight:700;font-size:11px">${t.n}</text><circle cx="${x + 8}" cy="${y - 16}" r="16" fill="transparent"/></g>`;
+  }
+  g += `<g transform="translate(${W - 30} 30)"><path d="M0 -14 L6 6 L0 2 L-6 6Z" fill="var(--ink)"/><text x="0" y="22" text-anchor="middle" style="font-weight:700">N</text></g>`;
+  svg.innerHTML = g;
+}
+
+svg.addEventListener('click', (ev) => {
+  const el = (ev.target as Element).closest('[data-n],[data-t]');
+  if (!el) return;
+  const nid = el.getAttribute('data-n');
+  const tid = el.getAttribute('data-t');
+  if (target && nid) {
+    const ok = validTargets();
+    if (ok.has(nid)) issueTarget(nid);
+    else alertHint('その地点は選べない。赤い丸の地点を選ぶ');
+    return;
+  }
+  if (tid) sel = { kind: 'team', id: tid };
+  else if (nid) sel = { kind: 'node', id: nid };
+  target = null;
+  render();
+});
+
+function issueTarget(nid: string): void {
+  const tg = target!;
+  const r = tg.kind === 'scout' ? orderScout(s, tg.team, nid) : tg.kind === 'work' ? orderWork(s, tg.team, nid) : tg.kind === 'collect' ? orderCollect(s, tg.team, nid) : orderMove(s, tg.team, nid);
+  target = null;
+  if (!r.ok) alertHint(r.error!);
+  else alertHint('');
+  render();
+}
+
+function alertHint(t: string): void {
+  hint = t;
+  $('hint').textContent = t;
+}
+
+// ---------------- 横の欄 ----------------
+const hpBar = (hp: number) => `<span class="bar"><i class="${hp < 25 ? 'low' : ''}" style="width:${Math.round(hp)}%"></i></span>`;
+function teamChips(): string {
+  return `<div class="teams">${s.teams.map((t) => `<button class="small ${sel.kind === 'team' && sel.id === t.id ? 'on' : ''}" data-selt="${t.id}" type="button">${teamName(t)}</button>`).join('')}</div>`;
+}
+function where(t: XTeam): string {
+  if (t.at) return node(s, t.at).base ? 'BC' : node(s, t.at).name;
+  return `${node(s, t.pos!.from).name}→${node(s, t.pos!.to).name}の途中`;
+}
+
+function teamPanel(t: XTeam): string {
+  const idle = t.at !== null && t.order === null && t.busy === 0;
+  const cap = teamCap(s, t);
+  const kg = teamKg(t);
+  const ms = teamMembers(s, t);
+  const others = s.teams.filter((o) => o !== t && o.at && o.at === t.at && o.order === null && o.busy === 0);
+  const ns = t.at ? s.nodes[t.at]! : null;
+  const btn = (id: string, label: string, on: boolean) => `<button class="small" data-o="${id}" type="button" ${on ? '' : 'disabled'}>${label}</button>`;
+  return `
+    <h2>${teamName(t)}<span class="k">(${ms.length}人・帰還先 ${esc(node(s, t.home).base ? 'BC' : node(s, t.home).name)})</span></h2>
+    <p class="k">${esc(where(t))}・<b>${esc(t.doing)}</b></p>
+    ${ms
+      .map(
+        (m) => `<div class="mem"><span>${m.id === t.leader ? '★' : idle ? `<input type="checkbox" data-split="${m.id}" ${split.has(m.id) ? 'checked' : ''} aria-label="${esc(m.name)}を選ぶ">` : ''}</span><span>${esc(m.name)}${m.summit ? ' 🏔' : ''}</span>${hpBar(m.hp)}<span class="st">${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</span></div>`,
+      )
+      .join('')}
+    <h3>荷物 <span class="kg ${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</span></h3>
+    <p class="k">${X_ITEMS.filter((k) => t.load[k] > 0).map((k) => `${X_ITEM_NAME[k]}${t.load[k]}`).join('・') || 'なし'}</p>
+    <h3>命令</h3>
+    <div class="orders">
+      ${btn('scout', '探査…', idle)}
+      ${btn('work', '工作…', idle || (t.pos !== null && t.order === null))}
+      ${btn('move', '移動…', t.busy === 0)}
+      ${btn('collect', '回収…', idle)}
+      ${btn('pitch', 'テント設営', idle && t.load.tent > 0)}
+      ${btn('strike', 'テント撤去', idle && (ns?.tents ?? 0) > 0)}
+      ${btn('attack', 'アタック', idle && summitRouteReady(s))}
+      ${btn('home', '帰還先にする', idle && t.at !== t.home && (!!ns && (ns.tents > 0 || node(s, t.at!).base === true)))}
+      ${btn('stop', '止める', t.order !== null && t.busy === 0)}
+    </div>
+    ${
+      idle && ns
+        ? `<h3>積み替え(左: ${esc(node(s, t.at!).base ? 'BC' : node(s, t.at!).name)} / 右: ${teamName(t)})</h3>
+      <table class="xfer"><tr><th>物</th><th>地点</th><th></th><th>隊</th></tr>
+      ${X_ITEMS.map(
+        (k) => `<tr><td>${X_ITEM_NAME[k]}</td><td>${ns.stock[k]}</td><td>
+        <button class="small" data-x="${k}" data-d="-999" type="button" ${t.load[k] ? '' : 'disabled'}>◀全</button>
+        <button class="small" data-x="${k}" data-d="-1" type="button" ${t.load[k] ? '' : 'disabled'}>◀</button>
+        <button class="small" data-x="${k}" data-d="1" type="button" ${ns.stock[k] ? '' : 'disabled'}>▶</button>
+        <button class="small" data-x="${k}" data-d="5" type="button" ${ns.stock[k] ? '' : 'disabled'}>▶5</button></td><td>${t.load[k]}</td></tr>`,
+      ).join('')}</table>
+      <h3>編成</h3>
+      <div class="orders">
+        <button class="small" data-o="split" type="button" ${split.size > 0 && split.size < ms.length ? '' : 'disabled'}>選んだ${split.size}人で新しい隊</button>
+        ${others.map((o) => `<button class="small" data-merge="${o.id}" type="button">${teamName(o)}に合流</button>`).join('')}
+      </div>
+      <p class="k">☑で隊員を選んで新しい隊を作れます。リーダー(★)を変えるには、名前の左の☑を1人だけ選んで <button class="small quiet" data-o="leader" type="button" ${split.size === 1 ? '' : 'disabled'}>リーダーにする</button></p>`
+        : ''
+    }`;
+}
+
+function nodePanel(nid: string): string {
+  const n = node(s, nid);
+  const ns = s.nodes[nid]!;
+  if (!ns.visited) return `<h2>まだ分からない地点</h2><p class="k">となりの地点から探査すると分かります。</p>`;
+  const roads = edgesOf(s, nid).filter((e) => s.nodes[other(e, nid)]!.seen);
+  const alts = s.mountain.nodes.filter((m) => s.nodes[m.id]!.visited).sort((a, b) => a.alt - b.alt);
+  const here = s.teams.filter((t) => t.at === nid);
+  return `
+    <h2>${esc(n.base ? 'ベースキャンプ' : n.name)}</h2>
+    <p class="k">${esc(n.terr)}・${n.alt}m・気温 ${tempAt(s, n.alt)}℃・BCから+${n.alt - node(s, 'BC').alt}m</p>
+    <div class="gauge" title="分かっている地点の高さ">${alts.map((m) => `<span class="${m.id === nid ? 'here' : ''}" style="height:${Math.round(((m.alt - 4000) / 3000) * 100)}%" title="${esc(m.name)} ${m.alt}m"></span>`).join('')}</div>
+    <p>テント ${n.base ? '大テント(何人でも)' : `${ns.tents} / ${n.campMax}張${ns.tents ? `(${ns.tents * 2}人まで泊まれる)` : n.campMax ? '(まだ張っていない。テントの外で寝ると疲れる)' : '(張れる場所がない)'}`}</p>
+    <p class="k">置いてある物: ${X_ITEMS.filter((k) => ns.stock[k] > 0).map((k) => `${X_ITEM_NAME[k]}${ns.stock[k]}`).join('・') || 'なし'}</p>
+    ${here.length ? `<p class="k">いる隊: ${here.map(teamName).join('・')}</p>` : ''}
+    <h3>道</h3>
+    <ul class="roads">${roads
+      .map((e) => {
+        const es = s.edges[e.id]!;
+        const to = node(s, other(e, nid));
+        const name = s.nodes[to.id]!.visited ? (to.base ? 'BC' : to.name) : '?';
+        const st = es.know === 'unknown' ? '未探査' : es.dead ? '行き止まり' : es.know === 'scouted' ? `探査済み(${EDGE_NAME[e.kind]})` : `確定・工作${Math.round(es.prog * 100)}%(${EDGE_NAME[e.kind]}、${X_ITEM_NAME[EDGE_KIT[e.kind]]} ${es.kits}/${edgeKitNeed(s, e)})`;
+        return `<li>${esc(name)}へ: ${st} ${es.know === 'scouted' && !es.dead ? `<button class="small" data-confirm="${e.id}" type="button">確定</button>` : ''}</li>`;
+      })
+      .join('')}</ul>`;
+}
+
+function renderSide(): void {
+  const t = sel.kind === 'team' ? team(s, sel.id) : undefined;
+  if (sel.kind === 'team' && !t) sel = { kind: 'team', id: s.teams[0]!.id };
+  $('side').innerHTML = teamChips() + (sel.kind === 'team' ? teamPanel(team(s, sel.id)!) : nodePanel(sel.id));
+}
+
+$('side').addEventListener('click', (ev) => {
+  const el = ev.target as HTMLElement;
+  const b = el.closest('button');
+  const cb = el.closest('input[data-split]') as HTMLInputElement | null;
+  if (cb) {
+    const id = cb.dataset.split!;
+    if (cb.checked) split.add(id);
+    else split.delete(id);
+    render();
+    return;
+  }
+  if (!b) return;
+  if (b.dataset.selt) {
+    sel = { kind: 'team', id: b.dataset.selt };
+    split = new Set();
+    target = null;
+  } else if (b.dataset.confirm) {
+    const r = confirmEdge(s, b.dataset.confirm);
+    alertHint(r.ok ? 'ルートとして確定した。工作できるようになった' : r.error!);
+  } else if (b.dataset.x) {
+    const k = b.dataset.x as XItem;
+    const t = team(s, sel.id)!;
+    let d = Number(b.dataset.d);
+    if (d === -999) d = -t.load[k];
+    if (d > 0) {
+      const fit = Math.floor((teamCap(s, t) - teamKg(t)) / X_ITEM_KG[k] + 1e-9);
+      d = Math.min(d, s.nodes[t.at!]!.stock[k], fit);
+      if (d <= 0) return alertHint('重すぎて持てない');
+    }
+    const r = transfer(s, t.id, k, d);
+    if (!r.ok) alertHint(r.error!);
+  } else if (b.dataset.merge) {
+    const t = team(s, sel.id)!;
+    for (const id of [...t.members]) moveMember(s, id, b.dataset.merge);
+    sel = { kind: 'team', id: b.dataset.merge };
+  } else if (b.dataset.o) {
+    order(b.dataset.o);
+    return;
+  }
+  render();
+});
+
+function order(o: string): void {
+  const t = team(s, sel.id)!;
+  let r: { ok: boolean; error?: string } = { ok: true };
+  if (o === 'scout' || o === 'work' || o === 'move' || o === 'collect') {
+    target = { kind: o, team: t.id };
+    const ok = validTargets();
+    if (!ok.size) {
+      target = null;
+      alertHint(o === 'scout' ? 'ここから探査できる道がない' : o === 'work' ? 'ここから工作できる道がない(探査して確定した道だけ。下から上へ)' : o === 'collect' ? 'ここに道具を取り付けた道がない' : '行ける地点がない');
+    } else alertHint('地図で行き先(赤い丸)を選ぶ');
+    render();
+    return;
+  }
+  if (o === 'pitch') r = orderPitch(s, t.id);
+  else if (o === 'strike') r = orderStrike(s, t.id);
+  else if (o === 'attack') r = orderAttack(s, t.id);
+  else if (o === 'stop') orderStop(s, t.id);
+  else if (o === 'home') setHome(s, t.id);
+  else if (o === 'split') {
+    const res = newTeam(s, t.id, [...split]);
+    r = res;
+    if (res.ok) sel = { kind: 'team', id: res.team!.id };
+    split = new Set();
+  } else if (o === 'leader') {
+    setLeader(s, t.id, [...split][0]!);
+    split = new Set();
+  }
+  alertHint(r.ok ? '' : r.error!);
+  render();
+}
+
+// ---------------- 上の欄・記録 ----------------
+function renderTop(): void {
+  if (s.phase === 'plan') {
+    $('clock').textContent = '';
+    $('wx').textContent = '';
+    return;
+  }
+  const left = s.mountain.days - dayOf(s.min) + 1;
+  $('clock').textContent = `${dayOf(s.min)}日目 ${clock(s.min)}`;
+  $('wx').textContent = `今日 ${X_WEATHER_NAME[weatherToday(s)]}・明日 ${X_WEATHER_NAME[weatherTomorrow(s)]}・残り${left}日・山に置いた物 ${garbageKg(s, false)}kg`;
+  document.querySelectorAll<HTMLButtonElement>('.sp').forEach((b) => b.classList.toggle('on', Number(b.dataset.sp) === speed));
+}
+function renderLog(): void {
+  const items = s.log.slice(-40).reverse();
+  $('log').innerHTML = items.map((l) => `<li class="${l.stop ? 'stop' : ''}"><time>${dayOf(l.min)}日 ${clock(l.min)}</time>${esc(l.text)}</li>`).join('');
+  if (s.log.length > lastLog) {
+    const fresh = s.log.slice(lastLog).filter((l) => l.stop);
+    if (fresh.length) alertHint(fresh[fresh.length - 1]!.text);
+    lastLog = s.log.length;
+  }
+}
+function render(): void {
+  renderTop();
+  renderLog();
+  drawMap();
+  if (s.phase !== 'plan') renderSide();
+  $('hint').textContent = hint;
+}
+
+$('btn-run').addEventListener('click', () => {
+  if (s.phase !== 'run') return;
+  target = null;
+  setRunning(!running);
+});
+document.querySelectorAll<HTMLButtonElement>('.sp').forEach((b) =>
+  b.addEventListener('click', () => {
+    speed = Number(b.dataset.sp);
+    renderTop();
+  }),
+);
+$('btn-end').addEventListener('click', () => {
+  if (s.phase !== 'run') return;
+  setRunning(false);
+  const out = s.teams.filter((t) => t.at !== 'BC');
+  const gk = garbageKg(s);
+  $('sheet-box').innerHTML = `<h1>撤収しますか?</h1>
+    <p>${out.length ? `<span class="warn">まだBCに戻っていない隊があります(${out.map(teamName).join('・')})。撤収すると、その隊員は隊を去ります。</span>` : '全員がBCにいます。'}</p>
+    <p>山に残っているゴミ: <b>${gk}kg</b>(罰金 ${Math.round(gk * s.rules.finePerKg)})</p>
+    <p><button id="yes" class="primary" type="button">撤収する</button> <button id="no" type="button">やめる</button></p>`;
+  $('sheet').hidden = false;
+  $('no').addEventListener('click', () => ($('sheet').hidden = true));
+  $('yes').addEventListener('click', () => {
+    finishX(s, true);
+    showResult();
+    render();
+  });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === ' ' && s.phase === 'run' && $('sheet').hidden) {
+    e.preventDefault();
+    setRunning(!running);
+  } else if (e.key === 'Escape') {
+    target = null;
+    alertHint('');
+    render();
+  }
+});
+new ResizeObserver(() => drawMap()).observe(svg as unknown as Element);
+
+// 計画のあいだも地図(BCだけ)を出しておく
+showPlan();
 render();

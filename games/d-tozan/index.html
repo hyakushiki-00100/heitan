@@ -3,25 +3,31 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>凍牙峰(試作)</title>
-  <link rel="stylesheet" href="./src/style.css" />
+  <title>白鷺岳 遠征(試作 v3a)</title>
+  <link rel="stylesheet" href="./src/v3.css" />
 </head>
 <body>
   <header id="top">
-    <span id="title"></span>
-    <span id="days"></span>
+    <strong id="mt">白鷺岳</strong>
+    <span id="clock" class="clock"></span>
     <span id="wx" class="wx"></span>
+    <span class="ctl">
+      <button id="btn-run" type="button">▶ 進める</button>
+      <button id="sp1" type="button" class="sp" data-sp="1">×1</button>
+      <button id="sp4" type="button" class="sp" data-sp="4">×4</button>
+      <button id="sp16" type="button" class="sp" data-sp="16">×16</button>
+      <button id="btn-end" type="button" class="quiet">撤収</button>
+    </span>
   </header>
-  <p id="teach" class="teach" hidden></p>
-  <main>
-    <div id="map-wrap"><canvas id="map"></canvas></div>
-    <aside id="side">
-      <div id="members"></div>
-      <p id="log" class="log"></p>
-      <div class="go"><button id="btn-day" type="button">1日進む</button><button id="btn-5" type="button">5日進む</button></div>
-    </aside>
+  <main id="main">
+    <section id="mapbox">
+      <svg id="map" role="img" aria-label="山の俯瞰図"></svg>
+      <p id="hint" class="hint"></p>
+    </section>
+    <aside id="side"></aside>
+    <section id="logbox" aria-live="polite"><ol id="log"></ol></section>
   </main>
-  <div id="sheet" class="sheet" hidden><div class="sheet-box" id="sheet-box"></div></div>
+  <div id="sheet" class="sheet" hidden><div id="sheet-box" class="sheet-box"></div></div>
   <script type="module" src="./src/main.ts"></script>
 </body>
 </html>

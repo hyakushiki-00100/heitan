@@ -9,3 +9,4 @@ export * from './rules';
 export * from './share/codec';
 export * from './conquest';
 export * from './climb';
+export * from './expedition';

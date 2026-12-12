@@ -57,7 +57,10 @@ async function shoot(p: Page, name: string, errors: string[]): Promise<void> {
   await p.screenshot({ path: `${outDir}${name}.png` });
   // 真っ黒・真っ白の画面に気づけるよう、地図のキャンバスに何か描かれているかを調べる
   const blank = await p.evaluate(() => {
-    const c = document.getElementById('map') as HTMLCanvasElement;
+    const el = document.getElementById('map');
+    // D 登山 v3 の地図は SVG: 中に図形があれば描かれている
+    if (el instanceof SVGElement) return el.childElementCount === 0;
+    const c = el as HTMLCanvasElement;
     const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
     const first = [d[0], d[1], d[2]];
     for (let i = 0; i < d.length; i += 4 * 97) if (d[i] !== first[0] || d[i + 1] !== first[1] || d[i + 2] !== first[2]) return false;
@@ -183,7 +186,7 @@ async function main(): Promise<void> {
       const p = await ctx.newPage();
       p.on('pageerror', (e) => errors.push(`d/${device}: ${e.message}`));
       p.on('console', (m) => m.type() === 'error' && errors.push(`d/${device}: ${m.text()}`));
-      await p.goto(`${BASE_D}?seed=5`);
+      await p.goto(`${BASE_D}v2.html?seed=5`);
       const name = (n: string) => `d-${n}-${device}`;
       // 計画の4段階(募集・山・選抜・予算)を順に撮ってから出発
       for (const st of ['0', '1', '2', '3']) {
@@ -205,6 +208,39 @@ async function main(): Promise<void> {
       for (let i = 0; i < 40 && !(await p.isVisible('#sheet:not([hidden])')); i++) await p.click('#btn-5');
       if (!(await p.isVisible('#sheet:not([hidden])'))) errors.push(`d/${device}: シーズンの終わりまで進めなかった`);
       await shoot(p, name('4-end'), errors);
+      await ctx.close();
+    }
+    // D 登山 v3a(games/d-tozan/index.html): 計画 → 隊を分けて探査 → 報告で止まる → 地点の詳しい欄 → 撤収 → 結果
+    for (const [device, opts] of [
+      ['pc', { viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 }],
+      ['portrait', { ...devices['iPhone 13'], viewport: { width: 390, height: 800 } }],
+    ] as const) {
+      const ctx = await browser.newContext(opts);
+      const p = await ctx.newPage();
+      p.on('pageerror', (e) => errors.push(`d3/${device}: ${e.message}`));
+      p.on('console', (m) => m.type() === 'error' && errors.push(`d3/${device}: ${m.text()}`));
+      await p.goto(`${BASE_D}?seed=7`);
+      const name = (n: string) => `d3-${n}-${device}`;
+      await shoot(p, name('1-plan'), errors);
+      await p.click('#go');
+      for (let i = 0; i < 3; i++) await p.click('input[data-split]:not(:checked)');
+      await p.click('button[data-o=split]');
+      await p.click('button[data-selt=t1]');
+      await p.click('button[data-x=rope][data-d="5"]');
+      await p.click('button[data-o=scout]');
+      await shoot(p, name('2-target'), errors);
+      await p.click('circle.hit[data-n=n1]');
+      await p.click('#sp16');
+      await p.click('#btn-run');
+      for (let i = 0; i < 80 && (await p.textContent('#btn-run'))!.includes('止める'); i++) await p.waitForTimeout(250);
+      await shoot(p, name('3-report'), errors);
+      await p.click('circle.hit[data-n=n1]');
+      await shoot(p, name('4-node'), errors);
+      await p.click('#btn-end');
+      await shoot(p, name('5-end-confirm'), errors);
+      await p.click('#yes');
+      if (!(await p.isVisible('#sheet:not([hidden]) #again'))) errors.push(`d3/${device}: 結果が出なかった`);
+      await shoot(p, name('6-result'), errors);
       await ctx.close();
     }
     await browser.close();

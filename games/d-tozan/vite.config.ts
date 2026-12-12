@@ -13,5 +13,14 @@ export default defineConfig({
       '@hyoro/platform': fileURLToPath(new URL('../../packages/platform/src/index.ts', import.meta.url)),
     },
   },
-  build: { outDir: 'dist', emptyOutDir: true },
+  build: {
+    outDir: 'dist',
+    emptyOutDir: true,
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        v2: fileURLToPath(new URL('./v2.html', import.meta.url)),
+      },
+    },
+  },
 });
