@@ -8,6 +8,7 @@ import {
   newTeam,
   orderScout,
   orderWork,
+  sponsorCutX,
   startExpedition,
   suggestBuyX,
   tickX,
@@ -68,6 +69,21 @@ describe('D 登山 v3a', () => {
     orderScout(s, 't2', 'n1');
     for (let i = 0; i < 20; i++) tickX(s);
     expect(finishX(s).ok).toBe(false);
+  });
+
+  it('ゴミはお金を取らず、来年の協賛金を減らす(頭打ちあり)', () => {
+    const s = createExpedition(4);
+    startExpedition(s, suggestBuyX(s));
+    const money = s.money;
+    s.nodes.n1!.stock.pack = 5; // 40kg を山に置いたことにする(帳簿は見ない)
+    expect(finishX(s).ok).toBe(true);
+    const r = s.result!;
+    expect(s.money).toBe(money);
+    expect(r.garbageKg).toBe(40);
+    expect(r.sponsorCut).toBe(40 * s.rules.sponsorCutPerKg);
+    expect(r.sponsorNext).toBe(s.rules.sponsorBase - r.sponsorCut);
+    expect(sponsorCutX(s, 100000)).toBe(s.rules.sponsorBase);
+    expect(sponsorCutX(s, 0)).toBe(0);
   });
 
   it('ボットが最後まで遊べて、帳簿がずれない', () => {

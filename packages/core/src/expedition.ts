@@ -184,21 +184,32 @@ export interface XResult {
   summiters: string[];
   days: number;
   garbageKg: number;
+  /** 持ち帰った使い残し(kg)。お金は取らず、評価の項目に入れる(ランクは v3d) */
   surplusKg: number;
-  fine: number;
+  /** ゴミで減る来年の協賛金 */
+  sponsorCut: number;
+  /** 来年の協賛金(= sponsorBase − sponsorCut) */
+  sponsorNext: number;
   gone: string[];
   journal: { day: number; text: string }[];
 }
 
 export interface XRules {
   money: number;
-  /** ゴミ1kgあたりの罰金 */
-  finePerKg: number;
+  /** 何も残さなければもらえる来年の協賛金 */
+  sponsorBase: number;
+  /** ゴミ1kgごとに減る協賛金(sponsorBase で頭打ち) */
+  sponsorCutPerKg: number;
   /** 1人が持てる重さ = base + 運搬 × per */
   capBase: number;
   capPer: number;
 }
-export const X_RULES: XRules = { money: 1000, finePerKg: 3, capBase: 10, capPer: 0.4 };
+export const X_RULES: XRules = { money: 1000, sponsorBase: 400, sponsorCutPerKg: 4, capBase: 10, capPer: 0.4 };
+
+/** ゴミ kg で減る来年の協賛金(手本: ゴミを残すと協賛金が得られなくなる。減り方は自作) */
+export function sponsorCutX(s: XState, kg: number): number {
+  return Math.min(s.rules.sponsorBase, Math.round(kg * s.rules.sponsorCutPerKg));
+}
 
 export interface XState {
   seed: number;
@@ -938,11 +949,10 @@ export function finishX(s: XState, forced = false): R {
   const garbage = garbageKg(s);
   let surplus = stockKg(s.nodes.BC!.stock);
   for (const t of s.teams) if (t.at === 'BC') surplus += stockKg(t.load);
-  const fine = Math.round(garbage * s.rules.finePerKg);
-  s.money -= fine;
+  const sponsorCut = sponsorCutX(s, garbage);
   const sumNames = s.members.filter((m) => m.summit).map((m) => m.name);
   s.journal.push({ day: dayOf(s.min), text: 'BC撤去・作戦終了' });
-  s.result = { summit: sumNames.length > 0, summiters: sumNames, days: dayOf(s.min), garbageKg: garbage, surplusKg: Math.round(surplus), fine, gone, journal: [...s.journal] };
+  s.result = { summit: sumNames.length > 0, summiters: sumNames, days: dayOf(s.min), garbageKg: garbage, surplusKg: Math.round(surplus), sponsorCut, sponsorNext: s.rules.sponsorBase - sponsorCut, gone, journal: [...s.journal] };
   s.phase = 'done';
   return { ok: true };
 }

@@ -207,7 +207,7 @@ export interface XBotResult {
   days: number;
   garbageKg: number;
   surplusKg: number;
-  fine: number;
+  sponsorCut: number;
   gone: number;
   ledgerOk: boolean;
   ticks: number;
@@ -263,5 +263,5 @@ export function playX(seed: number, bot: XBot, trace = false): XBotResult {
   if (s.phase === 'run') finishX(s, true);
   const r = s.result!;
   void edge;
-  return { summit: r.summit, days: r.days, garbageKg: r.garbageKg, surplusKg: r.surplusKg, fine: r.fine, gone: r.gone.length, ledgerOk, ticks };
+  return { summit: r.summit, days: r.days, garbageKg: r.garbageKg, surplusKg: r.surplusKg, sponsorCut: r.sponsorCut, gone: r.gone.length, ledgerOk, ticks };
 }

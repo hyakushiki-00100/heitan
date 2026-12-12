@@ -20,6 +20,7 @@ import {
   edgesOf,
   finishX,
   garbageKg,
+  sponsorCutX,
   moveMember,
   newTeam,
   node,
@@ -68,7 +69,7 @@ function pickSeed(): number {
   const q = Number(new URLSearchParams(location.search).get('seed'));
   return Number.isInteger(q) && q > 0 ? q : 1 + Math.floor(Math.random() * 99999);
 }
-const isState = (v: unknown): v is XState => typeof v === 'object' && v !== null && (v as XState).phase === 'run' && Array.isArray((v as XState).teams);
+const isState = (v: unknown): v is XState => typeof v === 'object' && v !== null && (v as XState).phase === 'run' && Array.isArray((v as XState).teams) && typeof (v as XState).rules?.sponsorBase === 'number';
 
 let s: XState = createExpedition(pickSeed());
 let buy: XStock = suggestBuyX(s);
@@ -88,7 +89,7 @@ function showPlan(): void {
   const kg = Math.round(stockKg(buy));
   $('sheet-box').innerHTML = `
     <h1>${esc(s.mountain.name)}(${node(s, 'S').alt}m)へ</h1>
-    <p>隊員8人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します。山に残したテント・道具・物資はゴミになり、罰金です。</p>
+    <p>隊員8人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します。山に残したテント・道具・物資はゴミになり、<b>来年の協賛金が減ります</b>(評価も下がる)。</p>
     <p class="k">進め方: 隊を分ける → 探査で道を見つける → 道を確定する → 道具を使って工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
     ${saved ? `<p><button id="resume" class="primary" type="button">続きから(${dayOf(saved.min)}日目)</button></p>` : ''}
     <h3>隊員</h3>
@@ -133,12 +134,14 @@ function showResult(): void {
   saveJson(SAVE, null);
   $('sheet-box').innerHTML = `
     <h1>${r.summit ? '登頂成功' : '登頂ならず'}</h1>
-    <p class="big">${r.days}日・ゴミ ${r.garbageKg}kg・罰金 ${r.fine}</p>
+    <p class="big">${r.days}日・ゴミ ${r.garbageKg}kg</p>
     <p>${r.summit ? `頂上に立った隊員: ${esc(r.summiters.join('・'))}` : '頂上には届かなかった。'}${r.gone.length ? `<br><span class="warn">BCに戻れず隊を去った隊員: ${esc(r.gone.join('・'))}</span>` : ''}</p>
-    <p class="k">持ち帰った使い残し ${r.surplusKg}kg(罰金はないが、買ったお金は戻らない)</p>
+    <p>来年の協賛金: <b class="${r.sponsorCut ? 'warn' : ''}">${r.sponsorNext}</b> / ${s.rules.sponsorBase}${r.sponsorCut ? `(ゴミで −${r.sponsorCut})` : '(山をきれいに残した)'}</p>
+    <h3>評価に入る項目</h3>
+    <ul class="journal"><li><b>ゴミ</b>${r.garbageKg}kg</li><li><b>余剰</b>持ち帰った使い残し ${r.surplusKg}kg(お金は取られないが、買いすぎは評価が下がる)</li></ul>
     <h3>作戦日誌</h3>
     <ul class="journal">${r.journal.map((j) => `<li><b>${j.day}日目</b>${esc(j.text)}</li>`).join('')}</ul>
-    <p class="k">v3a の試作です。隊員の成長・年の持ち越し・事故・無線の返事は、これから入れます。</p>
+    <p class="k">v3a の試作です。評価(ランク)・隊員の成長・年の持ち越し(協賛金が効くのはここから)・事故・無線の返事は、これから入れます。</p>
     <p><button id="again" class="primary" type="button">新しい遠征</button></p>`;
   $('sheet').hidden = false;
   $('again').addEventListener('click', () => {
@@ -547,7 +550,7 @@ $('btn-end').addEventListener('click', () => {
   const gk = garbageKg(s);
   $('sheet-box').innerHTML = `<h1>撤収しますか?</h1>
     <p>${out.length ? `<span class="warn">まだBCに戻っていない隊があります(${out.map(teamName).join('・')})。撤収すると、その隊員は隊を去ります。</span>` : '全員がBCにいます。'}</p>
-    <p>山に残っているゴミ: <b>${gk}kg</b>(罰金 ${Math.round(gk * s.rules.finePerKg)})</p>
+    <p>山に残っているゴミ: <b>${gk}kg</b>(来年の協賛金 −${sponsorCutX(s, gk)})</p>
     <p><button id="yes" class="primary" type="button">撤収する</button> <button id="no" type="button">やめる</button></p>`;
   $('sheet').hidden = false;
   $('no').addEventListener('click', () => ($('sheet').hidden = true));
