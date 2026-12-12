@@ -1,0 +1,180 @@
+<title>登山画面の見本</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="claude:search" content="登山遠征シミュレーションの画面見本。同じ場面を山の断面図(横から見た図)と俯瞰の等高線地図(上から見た図)で描き、切り替えたり並べたりして比べられる。地点・キャンプ・隊の旗を押すと、右に詳しい情報が出る。">
+<style>
+/* VOICE everyday / game mock for a decision
+   IDEA an expedition survey sheet: same scene drawn as a side section and as a contour map
+   PICTURE the mountain itself, full width, with route states, camps and team flags
+   COLOUR white snow ground, deep navy ink, worked-route red, scouted blue, grey unknown
+   TYPE system Japanese gothic, bold for figures
+   LAYOUT title + tabs, picture left with info panel right; phone: picture, then panel */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1520);--ink:light-dark(#13233a,#e6edf5);--sub:light-dark(#5b6b7e,#9fb0c2);--line:light-dark(#d9e0e8,#253445);--snow:light-dark(#eef3f8,#18273a);--snow2:light-dark(#dde6ef,#22344a);--rock:light-dark(#b9c4cf,#33465c);--red:light-dark(#d7263d,#ff5a6e);--blue:light-dark(#1f6fd1,#5aa2ff);--grey:light-dark(#9aa6b2,#5f7084);--ice:light-dark(#cfe6f7,#1d3b55);--panel:light-dark(#f6f8fb,#132031)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Hiragino Sans","Noto Sans JP","Yu Gothic",system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(20px,3vw,40px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));max-width:1320px;margin:0 auto}
+h1{font-size:clamp(26px,3.4vw,40px);line-height:1.1;letter-spacing:-.02em;margin:0 0 6px}
+.lead{color:var(--sub);margin:0 0 16px;max-width:60em}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button{font:inherit;font-weight:700;padding:10px 16px;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer;min-height:44px}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.clock{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.clock span{color:var(--sub);font-weight:400;margin-left:8px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px}
+.views{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.views.both{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.fig{position:relative;min-height:460px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.fig .cap{position:absolute;left:12px;top:10px;font-weight:700;font-size:14px;background:color-mix(in srgb,var(--bg) 85%,transparent);padding:2px 8px;border-radius:6px;pointer-events:none}
+svg text{paint-order:stroke;stroke:var(--bg);stroke-width:4px;font-size:13px;fill:var(--ink)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;align-self:start}
+.panel h2{font-size:20px;margin:0 0 2px}
+.panel .k{color:var(--sub);font-size:14px;margin:0 0 10px}
+.panel dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;margin:0;font-size:15px}
+.panel dt{color:var(--sub);white-space:nowrap}
+.panel dd{margin:0}
+.panel .hint{font-size:13px;color:var(--sub);margin-top:12px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin-top:10px;color:var(--sub)}
+.legend i{display:inline-block;width:28px;height:0;vertical-align:middle;margin-right:6px;border-top:4px solid var(--red)}
+.legend .c i{border-top:2.5px solid var(--ink)}
+.legend .s i{border-top:2.5px dashed var(--blue)}
+.legend .u i{border-top:2.5px dotted var(--grey)}
+h3{font-size:22px;margin:28px 0 8px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--sub);font-weight:600}
+td b{color:var(--red)}
+.note{font-size:13px;color:var(--sub);margin-top:10px}
+@media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}.views.both{grid-template-columns:minmax(0,1fr)}.fig{min-height:380px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.fig{min-height:340px}}
+</style>
+
+<div class="band">
+  <h1>同じ場面を、断面図と俯瞰で</h1>
+  <p class="lead">6日目の午前、白鷺岳(仮)。BC・C1・C2(設営中)と3つの隊。地点・キャンプ・旗を押すと、右に詳しく出ます。どちらの見せ方が遊びやすいかを比べるための見本です(数値・名前はすべて仮)。</p>
+  <div class="bar">
+    <div class="tabs" role="group" aria-label="表示">
+      <button id="t-prof" data-m="prof">断面図</button>
+      <button id="t-top" data-m="top">俯瞰</button>
+      <button id="t-both" data-m="both">並べて</button>
+    </div>
+    <div class="clock">6日目 10:40<span>晴れ・午後から雲</span></div>
+  </div>
+  <div class="main">
+    <div>
+      <div class="views" id="views">
+        <div class="fig" id="f-prof"><svg id="s-prof" role="img" aria-label="山の断面図"></svg><div class="cap">断面図(横から)</div></div>
+        <div class="fig" id="f-top"><svg id="s-top" role="img" aria-label="俯瞰の等高線地図"></svg><div class="cap">俯瞰(上から)</div></div>
+      </div>
+      <div class="legend"><span><i></i>工作済み(速く安全)</span><span class="c"><i></i>ルート確定</span><span class="s"><i></i>探査済み</span><span class="u"><i></i>未探査</span></div>
+    </div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+
+  <h3>比べるところ</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>見たいこと</th><th>断面図</th><th>俯瞰</th></tr></thead>
+    <tbody>
+      <tr><td>高さ・順応・寒さ</td><td><b>一目で分かる</b>。キャンプ間の高度差がそのまま見える</td><td>等高線を読む必要がある</td></tr>
+      <tr><td>分かれ道・探査</td><td>苦手。別の面の道は重なるので、薄い線で裏側に描くしかない</td><td><b>得意</b>。分かれ道・行き止まりが地図の形で分かる</td></tr>
+      <tr><td>隊どうしの位置</td><td>前後関係は分かりやすい</td><td>前後も左右も分かる</td></tr>
+      <tr><td>スマホ(縦)</td><td>横長なので小さくなる</td><td>縦長にも合わせやすい</td></tr>
+      <tr><td>作る手間</td><td>少ない</td><td>やや多い(地形の生成・押せる範囲)</td></tr>
+      <tr><td>手本に似るおそれ</td><td>低い(手本は上から見た地図)</td><td>見た目を変えれば避けられる(手本は写真風、こちらは等高線)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">「並べて」は第3案です(断面図を主にして、俯瞰を小窓で添える形も作れます)。この見本は静止した場面で、動きはありません。</p>
+</div>
+
+<script>
+{
+const P=[
+ {id:'BC',name:'BC',terr:'モレーン',alt:4350,x:.16,y:.88,d:0,camp:'BC',tents:'6張(12人)',work:'—',danger:'低',wind:'4m/s',temp:'+6℃',stock:'食料パック18・テント4・登攀セット3'},
+ {id:'p1',name:'氷河の台地',terr:'氷河',alt:4780,x:.28,y:.76,d:1.6,work:'100%',danger:'クレバス 中',wind:'6m/s',temp:'+1℃'},
+ {id:'C1',name:'C1',terr:'雪原',alt:5150,x:.37,y:.63,d:2.9,camp:'C1',tents:'2張(4人)',work:'100%',danger:'雪崩 低',wind:'8m/s',temp:'−3℃',stock:'食料パック5・テント1'},
+ {id:'p2',name:'雪の肩',terr:'雪稜',alt:5520,x:.46,y:.51,d:4.0,work:'100%',danger:'雪崩 中',wind:'11m/s',temp:'−7℃'},
+ {id:'C2',name:'C2(設営中)',terr:'氷壁の下',alt:5900,x:.55,y:.41,d:5.0,camp:'C2',tents:'0張 / 最大2',work:'60%',danger:'落石 中',wind:'12m/s',temp:'−10℃',stock:'テント1(置いたまま)'},
+ {id:'p4',name:'頂上稜線',terr:'岩稜',alt:6450,x:.60,y:.28,d:6.1,work:'未工作',danger:'強風',wind:'18m/s',temp:'−16℃'},
+ {id:'S',name:'頂上',terr:'頂上',alt:6900,x:.64,y:.17,d:7.0,work:'未工作',danger:'強風',wind:'20m/s',temp:'−19℃'},
+ {id:'b1',name:'東のクーロワール',terr:'氷の溝',alt:5650,x:.66,y:.55,d:4.9,work:'—',danger:'落石 高',wind:'9m/s',temp:'−8℃',back:1,note:'探査の報告:「落石が多く、この先にルートはない」'},
+ {id:'b2',name:'西の雪稜',terr:'雪稜',alt:6250,x:.41,y:.30,d:5.9,work:'—',danger:'不明',wind:'—',temp:'—',back:1,note:'未探査。別ルートの候補'}
+];
+const S=[['BC','p1','w'],['p1','C1','w'],['C1','p2','w'],['p2','C2','c'],['C2','p4','s'],['p4','S','u'],['p2','b1','s'],['C2','b2','u']];
+const T=[
+ {id:'t1',n:1,name:'1隊',leader:'沢井',mem:'4人',task:'工作中(雪の肩 → C2)',load:'登攀セット2・携帯食料6食',kg:'26 / 40kg',home:'C1',seg:['p2','C2'],t:.42},
+ {id:'t2',n:2,name:'2隊',leader:'森',mem:'3人',task:'運搬中(BC → C1、食料パック3)',load:'食料パック3・携帯食料4食',kg:'34 / 33kg(重すぎて遅い)',home:'BC',seg:['p1','C1'],t:.35},
+ {id:'t3',n:3,name:'3隊',leader:'葛西',mem:'3人',task:'BCで休養(1人が高度障害)',load:'なし',kg:'0 / 36kg',home:'BC',at:'BC'}
+];
+const byId=Object.fromEntries(P.map(p=>[p.id,p]));
+let sel='t1';
+let mode='prof';
+try{const m=localStorage.getItem('mockView');if(m)mode=m}catch(e){}
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const segStyle=k=>k==='w'?'stroke="var(--red)" stroke-width="4.5"':k==='c'?'stroke="var(--ink)" stroke-width="2.5"':k==='s'?'stroke="var(--blue)" stroke-width="2.5" stroke-dasharray="7 5"':'stroke="var(--grey)" stroke-width="2.5" stroke-dasharray="2 5"';
+const teamPos=(t,f)=>{if(t.at)return f(byId[t.at]);const a=f(byId[t.seg[0]]),b=f(byId[t.seg[1]]);return[a[0]+(b[0]-a[0])*t.t,a[1]+(b[1]-a[1])*t.t]};
+const flag=(t,x,y,off)=>{const on=sel===t.id;const xx=x+off;return `<g data-id="${t.id}"><line x1="${xx}" y1="${y}" x2="${xx}" y2="${y-30}" stroke="var(--ink)" stroke-width="2"/><path d="M${xx} ${y-30} h22 l-5 7 5 7 h-22z" fill="${on?'var(--red)':'var(--ink)'}"/><text x="${xx+5}" y="${y-19}" style="fill:var(--bg);stroke:none;font-weight:700;font-size:11px">${t.n}</text><circle cx="${xx}" cy="${y}" r="16" fill="transparent"/></g>`};
+const tent=(x,y,on)=>`<path d="M${x-11} ${y+1} L${x} ${y-16} L${x+11} ${y+1}Z" fill="${on?'var(--red)':'#f2b134'}" stroke="var(--ink)" stroke-width="1.5"/>`;
+const ptMark=(p,x,y)=>{const on=sel===p.id;return `<g data-id="${p.id}">${p.camp?tent(x,y,on):`<circle cx="${x}" cy="${y}" r="${on?7:5}" fill="${on?'var(--red)':'var(--bg)'}" stroke="var(--ink)" stroke-width="2"/>`}<circle cx="${x}" cy="${y}" r="16" fill="transparent"/></g>`};
+
+function drawProf(svg){
+ const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+ const L=58,R=18,Tp=44,B=30,dmax=7.8;
+ const X=d=>L+(W-L-R)*d/dmax,Y=a=>Tp+(H-Tp-B)*(1-(a-4000)/3200);
+ const f=p=>[X(p.d),Y(p.alt)];
+ let g='';
+ for(let a=4500;a<=7000;a+=500){g+=`<line x1="${L}" x2="${W-R}" y1="${Y(a)}" y2="${Y(a)}" stroke="var(--line)"/><text x="${L-6}" y="${Y(a)+4}" text-anchor="end" style="fill:var(--sub)">${a}m</text>`}
+ const back=[[0,4600],[2.5,5100],[4.7,5750],[5.9,6300],[6.6,6600],[7.8,5600]];
+ g+=`<path d="M${X(0)} ${H-B} ${back.map(([d,a])=>`L${X(d)} ${Y(a)}`).join(' ')} L${X(dmax)} ${H-B}Z" fill="var(--snow2)" opacity=".7"/>`;
+ const main=P.filter(p=>!p.back).sort((a,b)=>a.d-b.d);
+ const sil=[[0,4250],...main.map(p=>[p.d,p.alt-40]),[7.4,6550],[7.8,6100]];
+ g+=`<path d="M${X(0)} ${H-B} ${sil.map(([d,a])=>`L${X(d)} ${Y(a)}`).join(' ')} L${X(dmax)} ${H-B}Z" fill="var(--snow)" stroke="var(--rock)" stroke-width="1.5"/>`;
+ for(let i=0;i<14;i++){const d=0.3+i*0.52,a=4200+i*160;g+=`<path d="M${X(d)} ${Y(a)} l${8+i%3*4} ${14+i%4*5} l-6 8" fill="none" stroke="var(--rock)" stroke-width="1.2" opacity=".6"/>`}
+ for(const [a,b,k] of S){const A=f(byId[a]),Bp=f(byId[b]);const bk=byId[b].back;g+=`<line x1="${A[0]}" y1="${A[1]}" x2="${Bp[0]}" y2="${Bp[1]}" ${segStyle(k)} stroke-linecap="round" opacity="${bk?.55:1}"/>`}
+ for(const p of P){const [x,y]=f(p);g+=ptMark(p,x,y);if(p.camp)g+=`<text x="${x-14}" y="${y+2}" text-anchor="end" style="font-weight:700">${p.camp}</text>`;else if(p.id==='S')g+=`<text x="${x}" y="${y-12}" text-anchor="middle" style="font-weight:700">頂上 ${p.alt}m</text>`;else if(p.back)g+=`<text x="${x+10}" y="${y+4}" style="fill:var(--sub)">${p.name}(裏側)</text>`}
+ const c1=f(byId.C1),c2=f(byId.C2);g+=`<text x="${Math.min(W-90,c2[0]+16)}" y="${(c1[1]+c2[1])/2+30}" style="fill:var(--sub)">C1→C2 +750m</text>`;
+ T.forEach((t,i)=>{const [x,y]=teamPos(t,f);g+=flag(t,x,y,t.at?16+i*4:0)});
+ svg.innerHTML=g;
+}
+
+function drawTop(svg){
+ const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
+ const L=14,R=14,Tp=40,B=14;
+ const X=x=>L+(W-L-R)*x,Y=y=>Tp+(H-Tp-B)*y;
+ const f=p=>[X(p.x),Y(p.y)];
+ const cx=.64,cy=.17;let g='';
+ g+=`<path d="M${X(.05)} ${Y(1)} Q${X(.18)} ${Y(.80)} ${X(.30)} ${Y(.70)} Q${X(.34)} ${Y(.78)} ${X(.42)} ${Y(1)}Z" fill="var(--ice)"/>`;
+ for(let lv=4500;lv<=6750;lv+=250){const r=(6900-lv)/3110;let d='';for(let i=0;i<=72;i++){const th=i/72*Math.PI*2;const rr=r*(1+.13*Math.sin(3*th+1)+.06*Math.sin(5*th+lv/300));const px=X(cx+rr*Math.cos(th)*.95),py=Y(cy+rr*Math.sin(th)*1.05);d+=(i?'L':'M')+px.toFixed(1)+' '+py.toFixed(1)}
+  const bold=lv%500===0;g+=`<path d="${d}Z" fill="none" stroke="var(--rock)" stroke-width="${bold?1.6:.8}" opacity="${bold?.9:.6}"/>`;
+  if(bold){const lx=X(cx+r*.95*Math.cos(2.4)),ly=Y(cy+r*1.05*Math.sin(2.4));if(lx>L+20&&ly>Tp+10&&ly<H-B)g+=`<text x="${lx}" y="${ly}" text-anchor="middle" style="fill:var(--sub);font-size:12px">${lv}</text>`}}
+ for(const [a,b] of [[[.64,.17],[.85,.42]],[[.64,.17],[.40,.32]],[[.64,.17],[.95,.10]]])g+=`<line x1="${X(a[0])}" y1="${Y(a[1])}" x2="${X(b[0])}" y2="${Y(b[1])}" stroke="var(--rock)" stroke-width="3" opacity=".35" stroke-linecap="round"/>`;
+ for(const [a,b,k] of S){const A=f(byId[a]),Bp=f(byId[b]);g+=`<line x1="${A[0]}" y1="${A[1]}" x2="${Bp[0]}" y2="${Bp[1]}" ${segStyle(k)} stroke-linecap="round"/>`}
+ const e=f(byId.b1);g+=`<path d="M${e[0]-6} ${e[1]+10} l12 -12 m0 12 l-12 -12" stroke="var(--red)" stroke-width="2.5" transform="translate(14 -2)"/>`;
+ for(const p of P){const [x,y]=f(p);g+=ptMark(p,x,y);const lab=p.camp?`${p.camp} ${p.alt}m`:p.id==='S'?`頂上 ${p.alt}m`:p.back?p.name:'';if(lab)g+=`<text x="${x+14}" y="${y+5}" style="${p.camp||p.id==='S'?'font-weight:700':'fill:var(--sub)'}">${lab}</text>`}
+ g+=`<g transform="translate(${W-34} ${Tp+18})"><path d="M0 -14 L6 6 L0 2 L-6 6Z" fill="var(--ink)"/><text x="0" y="22" text-anchor="middle" style="font-weight:700">N</text></g>`;
+ T.forEach((t,i)=>{const [x,y]=teamPos(t,f);g+=flag(t,x,y,t.at?16+i*4:0)});
+ svg.innerHTML=g;
+}
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function panel(){
+ const el=document.getElementById('panel');const t=T.find(x=>x.id===sel);
+ if(t){el.innerHTML=`<h2>${esc(t.name)}</h2><p class="k">リーダー ${esc(t.leader)}・${esc(t.mem)}</p><dl><dt>していること</dt><dd>${esc(t.task)}</dd><dt>持ち物</dt><dd>${esc(t.load)}</dd><dt>荷重</dt><dd>${esc(t.kg)}</dd><dt>帰還先</dt><dd>${esc(t.home)}</dd></dl><p class="hint">実際の画面では、ここに隊員ごとの体力・疲れ・順応と、命令ボタンが並びます。</p>`;return}
+ const p=byId[sel];
+ el.innerHTML=`<h2>${esc(p.name)}</h2><p class="k">${esc(p.terr)}・${p.alt}m</p><dl>${p.camp?`<dt>テント</dt><dd>${esc(p.tents)}</dd>`:''}<dt>工作</dt><dd>${esc(p.work)}</dd><dt>危険</dt><dd>${esc(p.danger)}</dd><dt>風・気温</dt><dd>${esc(p.wind)}・${esc(p.temp)}</dd>${p.stock?`<dt>置いてある物</dt><dd>${esc(p.stock)}</dd>`:''}</dl>${p.note?`<p class="hint">${esc(p.note)}</p>`:''}`;
+}
+
+const sp=document.getElementById('s-prof'),st=document.getElementById('s-top');
+function setMode(m){mode=m;try{localStorage.setItem('mockView',m)}catch(e){}
+ document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.m===m)));
+ document.getElementById('f-prof').hidden=m==='top';document.getElementById('f-top').hidden=m==='prof';
+ document.getElementById('views').classList.toggle('both',m==='both');drawAll()}
+function drawAll(){drawProf(sp);drawTop(st);panel()}
+document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>setMode(b.dataset.m)));
+for(const s of [sp,st])s.addEventListener('click',ev=>{const g=ev.target.closest('[data-id]');if(g){sel=g.dataset.id;drawAll()}});
+const ro=new ResizeObserver(()=>drawAll());ro.observe(sp);ro.observe(st);
+setMode(['prof','top','both'].includes(mode)?mode:'prof');
+}
+</script>
