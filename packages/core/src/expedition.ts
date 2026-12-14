@@ -149,6 +149,8 @@ export interface XTeam {
   busy: number;
   /** 今していること(画面用) */
   doing: string;
+  /** 夕方の判断: halt = その場でビバーク(翌朝まで止まる)、push = 夜も行動を続ける(翌朝まで) */
+  night?: 'halt' | 'push';
 }
 
 export interface EdgeState {
@@ -233,6 +235,8 @@ export interface XState {
   journal: { day: number; text: string }[];
   result: XResult | null;
   nextTeam: number;
+  /** 夕方の判断を待っている隊(17:00 に問い、答えがなければ 17:10 に「引き返す」を選んだことにする) */
+  asks?: string[];
 }
 
 const NAMES = ['沢井', '森', '葛西', '早川', '三島', '吉岡', '南', '有村', '桐生', '野口'];
@@ -440,7 +444,9 @@ function reveal(s: XState, nid: string): void {
 }
 
 // ---------------- 編成・積み替え ----------------
-const idle = (t: XTeam): boolean => t.at !== null && t.order === null && t.busy === 0;
+/** テントの設営・撤去の最中で手が離せない(食料パックを開けている間は、命令は受けられる) */
+export const xTied = (t: XTeam): boolean => t.busy > 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike');
+const idle = (t: XTeam): boolean => t.at !== null && t.order === null && !xTied(t);
 
 export function newTeam(s: XState, fromTeam: string, memberIds: string[]): { ok: boolean; error?: string; team?: XTeam } {
   const src = team(s, fromTeam);
@@ -489,7 +495,7 @@ function addStock(to: XStock, from: XStock): void {
 export function transfer(s: XState, teamId: string, item: XItem, n: number): { ok: boolean; error?: string } {
   const t = team(s, teamId);
   if (!t || t.at === null) return { ok: false, error: '地点にいる隊だけ' };
-  if (t.busy > 0) return { ok: false, error: '手が離せない' };
+  if (xTied(t)) return { ok: false, error: '手が離せない' };
   const st = s.nodes[t.at]!.stock;
   if (n > 0) {
     if (st[item] < n) return { ok: false, error: 'そこに無い' };
@@ -511,7 +517,7 @@ export function setHome(s: XState, teamId: string): void {
 
 // ---------------- 命令 ----------------
 type R = { ok: boolean; error?: string };
-const ready = (s: XState, t: XTeam | undefined): t is XTeam => !!t && s.phase === 'run' && t.busy === 0;
+const ready = (s: XState, t: XTeam | undefined): t is XTeam => !!t && s.phase === 'run' && !xTied(t);
 
 /** 地点へ移動(道の途中なら、まず元の地点か行き先へ) */
 export function orderMove(s: XState, teamId: string, to: string, attack = false): R {
@@ -623,7 +629,8 @@ export function orderCollect(s: XState, teamId: string, to: string): R {
 
 export function orderStop(s: XState, teamId: string): void {
   const t = team(s, teamId);
-  if (!t || t.busy > 0) return;
+  if (!t || xTied(t)) return;
+  t.night = undefined;
   // 道の途中で止めると、そこで待つ(探査・回収の途中なら、その道はまだ分からない・回収していないまま)
   t.order = null;
   t.doing = t.pos ? '道の途中で待機' : '待機';
@@ -653,19 +660,80 @@ export function tickX(s: XState): void {
     const w = weatherToday(s);
     say(s, `${dayOf(s.min)}日目の朝。天気は${X_WEATHER_NAME[w]}、明日は${X_WEATHER_NAME[weatherTomorrow(s)]}の見込み(残り${s.mountain.days - dayOf(s.min) + 1}日)`, undefined, true);
   }
+  if (hm === DAY_START) for (const t of s.teams) t.night = undefined;
   if (MEALS.includes(hm)) for (const t of s.teams) eat(s, t);
-  if (hm === DAY_END - 60) for (const t of s.teams) callItADay(s, t);
+  if (hm === DAY_END - 60) askDusk(s);
+  if (hm === DAY_END - 50) for (const id of [...(s.asks ?? [])]) answerDusk(s, id, 'auto');
   const day = hm >= DAY_START && hm < DAY_END;
   const dusk = hm >= DAY_END && hm < WALK_END;
+  if (hm === WALK_END)
+    for (const t of s.teams) if (t.pos && t.order && t.night !== 'push' && t.night !== 'halt') say(s, '暗くなったので、その場でビバークする(明日の朝に続ける)', t);
   for (const t of [...s.teams]) {
-    const walking = dusk && t.pos !== null && (t.order?.kind === 'move' || t.order?.kind === 'scout' || t.order?.kind === 'collect');
-    if (day || walking) act(s, t);
-    body(s, t, day || walking);
+    const halted = t.night === 'halt';
+    const pushing = t.night === 'push' && !day;
+    const walking = !halted && dusk && t.pos !== null && (t.order?.kind === 'move' || t.order?.kind === 'scout' || t.order?.kind === 'collect');
+    const moving = (day && !halted) || walking || pushing;
+    if (moving) act(s, t, pushing ? NIGHT_SPEED : 1);
+    if (t.night === 'push' && !t.order && t.busy === 0) t.night = undefined;
+    body(s, t, day || walking || pushing, halted, pushing);
   }
 }
 
+/** 夜の行動は遅い */
+const NIGHT_SPEED = 0.5;
+
+/** 夕方の判断が要る隊: 道の途中で、工作・探査・回収をしている隊と、20時までに着きそうにない移動中の隊 */
+function needsDusk(s: XState, t: XTeam): boolean {
+  const o = t.order;
+  if (!o || !t.pos || t.night) return false;
+  if (o.kind === 'work' || o.kind === 'scout' || o.kind === 'collect') return true;
+  if (o.kind !== 'move') return false;
+  let h = (1 - t.pos.t) * edgeHours(s, t, edge(s, t.pos.edge), t.pos.from);
+  let at = t.pos.to;
+  for (const nx of o.path) {
+    const e = edgeBetween(s, at, nx);
+    if (!e) break;
+    h += edgeHours(s, t, e, at);
+    at = nx;
+  }
+  return !(h <= (WALK_END - (DAY_END - 60)) / 60);
+}
+
+function askDusk(s: XState): void {
+  s.asks = s.teams.filter((t) => needsDusk(s, t)).map((t) => t.id);
+  for (const id of s.asks) say(s, '日が傾いてきた。どうする?(引き返す/その場でビバーク/夜も進む)', team(s, id), true);
+}
+
+export type XDuskChoice = 'back' | 'halt' | 'push';
+export const X_DUSK_NAME: Record<XDuskChoice, string> = { back: '引き返す', halt: 'その場でビバーク', push: '夜も進む' };
+
+/** 夕方の問いに答える。'auto' は答えなかったとき(工作は戻る、探査・回収は半分を過ぎていれば進む、移動は20時まで歩く) */
+export function answerDusk(s: XState, teamId: string, c: XDuskChoice | 'auto'): R {
+  const t = team(s, teamId);
+  if (!t || !(s.asks ?? []).includes(teamId)) return { ok: false, error: '問いかけていない隊' };
+  s.asks = s.asks!.filter((id) => id !== teamId);
+  if (c === 'auto') {
+    callItADay(s, t);
+    return { ok: true };
+  }
+  if (c === 'back') {
+    const o = t.order;
+    if (o?.kind === 'move' && t.pos) {
+      t.order = null;
+      if (orderMove(s, t.id, t.pos.from).ok) say(s, `引き返して${node(s, t.pos.from).name}へ戻る`, t);
+      return { ok: true };
+    }
+    callItADay(s, t, true);
+    return { ok: true };
+  }
+  t.night = c;
+  t.doing = c === 'halt' ? 'ビバーク' : t.doing;
+  say(s, c === 'halt' ? 'その場でビバークする。明日の朝に続ける' : '夜も行動を続ける(暗いので遅く、疲れる)', t);
+  return { ok: true };
+}
+
 /** 17:00: 工作の途中なら切り上げて下の地点へ戻る。探査・回収は半分を過ぎていれば最後まで行き、まだなら引き返す(v3b で無線の問いかけにする) */
-function callItADay(s: XState, t: XTeam): void {
+function callItADay(s: XState, t: XTeam, always = false): void {
   const o = t.order;
   if (!o || !t.pos) return;
   if (o.kind === 'work') {
@@ -673,7 +741,7 @@ function callItADay(s: XState, t: XTeam): void {
     if (orderMove(s, t.id, t.pos.from).ok) say(s, `日が傾いてきたので切り上げて、${node(s, t.pos.from).name}へ戻る`, t);
     return;
   }
-  if ((o.kind === 'scout' || o.kind === 'collect') && t.pos.t < 0.5 && !(o.kind === 'scout' && o.turned)) {
+  if ((o.kind === 'scout' || o.kind === 'collect') && (always || t.pos.t < 0.5) && !(o.kind === 'scout' && o.turned)) {
     if (o.kind === 'scout') {
       o.turned = true;
       t.pos = { ...t.pos, from: t.pos.to, to: t.pos.from, t: 1 - t.pos.t };
@@ -686,6 +754,7 @@ function callItADay(s: XState, t: XTeam): void {
 }
 
 function eat(s: XState, t: XTeam): void {
+  const hungry: string[] = [];
   for (const m of teamMembers(s, t)) {
     if (t.load.meal <= 0) {
       if (t.load.pack > 0) {
@@ -706,13 +775,14 @@ function eat(s: XState, t: XTeam): void {
       s.eaten++;
     } else {
       m.hp = Math.max(Math.min(m.hp, 5), m.hp - 10);
-      say(s, `${m.name}が食べる物がない`, t, true);
+      hungry.push(m.name);
     }
   }
+  if (hungry.length) say(s, `食べる物がない(${hungry.join('・')})`, t, true);
 }
 
 /** 体力: 動く・働くと減り、夜にテントで寝ると戻る */
-function body(s: XState, t: XTeam, day: boolean): void {
+function body(s: XState, t: XTeam, day: boolean, halted = false, pushing = false): void {
   const at = t.at ? node(s, t.at) : null;
   const alt = at ? at.alt : (node(s, t.pos!.from).alt + node(s, t.pos!.to).alt) / 2;
   const high = Math.max(0, (alt - 5500) / 500) * 0.4;
@@ -731,8 +801,8 @@ function body(s: XState, t: XTeam, day: boolean): void {
   for (const m of teamMembers(s, t)) {
     let dh: number;
     if (day) {
-      const active = t.busy > 0 || (t.order !== null && WX_MOVE[weatherToday(s)] > 0);
-      dh = active ? -(1.4 + 0.8 * loadR + high) : at?.base ? 2 : tentOk ? 0.5 : -0.5 - high;
+      const active = !halted && (t.busy > 0 || (t.order !== null && WX_MOVE[weatherToday(s)] > 0));
+      dh = active ? -(1.4 + 0.8 * loadR + high) - (pushing ? NIGHT_COST : 0) : at?.base ? 2 : tentOk ? 0.5 : -0.5 - high;
     } else {
       dh = at?.base ? 5 : tentOk ? 3.5 - high * 0.5 : -1 - high;
     }
@@ -743,7 +813,10 @@ function body(s: XState, t: XTeam, day: boolean): void {
   }
 }
 
-function act(s: XState, t: XTeam): void {
+/** 夜に動くと、さらに疲れる(1時間あたり) */
+const NIGHT_COST = 1.2;
+
+function act(s: XState, t: XTeam, speed = 1): void {
   if (t.busy > 0) {
     t.busy--;
     if (t.busy === 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike')) finishBusy(s, t);
@@ -755,7 +828,7 @@ function act(s: XState, t: XTeam): void {
     t.doing = '嵐で動けない';
     return;
   }
-  const dt = 1 / 6;
+  const dt = speed / 6;
   if (o.kind === 'move') {
     if (!t.pos) {
       const nx = o.path.shift();

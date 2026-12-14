@@ -20,6 +20,10 @@ import {
   edgesOf,
   finishX,
   garbageKg,
+  answerDusk,
+  xTied,
+  X_DUSK_NAME,
+  type XDuskChoice,
   sponsorCutX,
   moveMember,
   newTeam,
@@ -164,13 +168,14 @@ function step(): void {
   // 夜(20:00〜5:00)は動く隊がいないので一気に飛ばす
   let n = speed;
   const hm = s.min % 1440;
-  if (hm >= 20 * 60 || hm < 5 * 60) n = 200;
+  if ((hm >= 20 * 60 || hm < 5 * 60) && !s.teams.some((t) => t.night === 'push')) n = 200;
   for (let i = 0; i < n; i++) {
     tickX(s);
     const stop = s.log.slice(lastLog).some((l) => l.stop);
     if (s.phase !== 'run') break;
     if (stop) {
       setRunning(false);
+      if (s.asks?.length) showDusk();
       break;
     }
     const h = s.min % 1440;
@@ -185,6 +190,40 @@ function step(): void {
   render();
 }
 setInterval(step, 180);
+
+// ---------------- 夕方の判断 ----------------
+function showDusk(): void {
+  const asks = s.asks ?? [];
+  if (!asks.length) {
+    $('sheet').hidden = true;
+    render();
+    return;
+  }
+  const choices: XDuskChoice[] = ['back', 'halt', 'push'];
+  const help: Record<XDuskChoice, string> = {
+    back: '今いる道を戻る。工作・探査・回収は切り上げる',
+    halt: '道の途中で夜を越す(テントなしで寒く、疲れる)。明日の朝に続ける',
+    push: '夜も動き続ける。速さは半分で、ひどく疲れる',
+  };
+  $('sheet-box').innerHTML = `<h1>日が傾いてきた</h1>
+    <p>17時。暗くなる前に、道の途中にいる隊をどうするか決める。答えないと、工作は切り上げ、探査・回収は半分を過ぎていれば進む。</p>
+    ${asks
+      .map((id) => {
+        const t = team(s, id)!;
+        const low = Math.min(...teamMembers(s, t).map((m) => Math.round(m.hp)));
+        return `<h3>${esc(teamName(t))} <span class="k">${esc(where(t))}・${esc(t.doing)}・いちばん疲れた人の体力 ${low}・食料 ${t.load.pack}箱 ${t.load.meal}食</span></h3>
+        <p>${choices.map((c) => `<button class="small" data-dusk="${id}:${c}" type="button" title="${help[c]}">${X_DUSK_NAME[c]}</button>`).join(' ')}</p>`;
+      })
+      .join('')}
+    <p class="k">${choices.map((c) => `<b>${X_DUSK_NAME[c]}</b>: ${help[c]}`).join('<br>')}</p>`;
+  $('sheet').hidden = false;
+  for (const b of $('sheet-box').querySelectorAll<HTMLButtonElement>('[data-dusk]'))
+    b.addEventListener('click', () => {
+      const [id, c] = b.dataset.dusk!.split(':') as [string, XDuskChoice];
+      answerDusk(s, id, c);
+      showDusk();
+    });
+}
 
 // ---------------- 地図 ----------------
 const P = (n: XNode, W: number, H: number) => [16 + (W - 32) * n.x, 16 + (H - 32) * n.y] as const;
@@ -291,8 +330,8 @@ function drawMap(): void {
     if (t.at) {
       [x, y] = P(node(s, t.at), W, H);
       const k = (atCount[t.at] = (atCount[t.at] ?? 0) + 1) - 1;
-      x -= 30 + k * 28;
-      y += 4;
+      // 竿の根元を地点に立てる。同じ地点に何隊もいれば左へずらす
+      x -= k * 26;
     } else {
       const [x1, y1] = P(node(s, t.pos!.from), W, H);
       const [x2, y2] = P(node(s, t.pos!.to), W, H);
@@ -300,7 +339,7 @@ function drawMap(): void {
       y = y1 + (y2 - y1) * t.pos!.t;
     }
     const on = sel.kind === 'team' && sel.id === t.id;
-    g += `<g class="hit" data-t="${t.id}"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 28}" stroke="var(--ink)" stroke-width="2"/><path d="M${x} ${y - 28} h22 l-5 7 5 7 h-22z" fill="${on ? 'var(--red)' : 'var(--ink)'}"/><text x="${x + 5}" y="${y - 17}" style="fill:var(--bg);stroke:none;font-weight:700;font-size:11px">${t.n}</text><circle cx="${x + 8}" cy="${y - 16}" r="16" fill="transparent"/></g>`;
+    g += `<g class="hit" data-t="${t.id}"><line x1="${x}" y1="${y}" x2="${x}" y2="${y - 28}" stroke="var(--ink)" stroke-width="2" pointer-events="none"/><path d="M${x} ${y - 28} h-22 l5 7 -5 7 h22z" fill="${on ? 'var(--red)' : 'var(--ink)'}"/><text x="${x - 13}" y="${y - 17}" style="fill:var(--bg);stroke:none;font-weight:700;font-size:11px">${t.n}</text>${t.night === 'halt' ? `<text x="${x + 4}" y="${y - 20}" style="font-size:11px">⛺</text>` : t.night === 'push' ? `<text x="${x + 4}" y="${y - 20}" style="font-size:11px">🔦</text>` : ''}<circle cx="${x - 11}" cy="${y - 22}" r="11" fill="transparent"/></g>`;
   }
   g += `<g transform="translate(${W - 30} 30)"><path d="M0 -14 L6 6 L0 2 L-6 6Z" fill="var(--ink)"/><text x="0" y="22" text-anchor="middle" style="font-weight:700">N</text></g>`;
   svg.innerHTML = g;
@@ -348,11 +387,12 @@ function where(t: XTeam): string {
 }
 
 function teamPanel(t: XTeam): string {
-  const idle = t.at !== null && t.order === null && t.busy === 0;
+  const tied = xTied(t);
+  const idle = t.at !== null && t.order === null && !tied;
   const cap = teamCap(s, t);
   const kg = teamKg(t);
   const ms = teamMembers(s, t);
-  const others = s.teams.filter((o) => o !== t && o.at && o.at === t.at && o.order === null && o.busy === 0);
+  const others = s.teams.filter((o) => o !== t && o.at && o.at === t.at && o.order === null && !xTied(o));
   const ns = t.at ? s.nodes[t.at]! : null;
   const btn = (id: string, label: string, on: boolean) => `<button class="small" data-o="${id}" type="button" ${on ? '' : 'disabled'}>${label}</button>`;
   return `
@@ -366,16 +406,17 @@ function teamPanel(t: XTeam): string {
     <h3>荷物 <span class="kg ${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</span></h3>
     <p class="k">${X_ITEMS.filter((k) => t.load[k] > 0).map((k) => `${X_ITEM_NAME[k]}${t.load[k]}`).join('・') || 'なし'}</p>
     <h3>命令</h3>
+    ${tied ? `<p class="k warn">テントの${t.order?.kind === 'pitch' ? '設営' : '撤去'}中で手が離せない(あと${t.busy * 10}分)</p>` : !idle && t.order ? `<p class="k">命令を実行中。別の命令は「止める」か「移動…」で</p>` : ''}
     <div class="orders">
       ${btn('scout', '探査…', idle)}
       ${btn('work', '工作…', idle || (t.pos !== null && t.order === null))}
-      ${btn('move', '移動…', t.busy === 0)}
+      ${btn('move', '移動…', !tied)}
       ${btn('collect', '回収…', idle)}
       ${btn('pitch', 'テント設営', idle && t.load.tent > 0)}
       ${btn('strike', 'テント撤去', idle && (ns?.tents ?? 0) > 0)}
       ${btn('attack', 'アタック', idle && summitRouteReady(s))}
       ${btn('home', '帰還先にする', idle && t.at !== t.home && (!!ns && (ns.tents > 0 || node(s, t.at!).base === true)))}
-      ${btn('stop', '止める', t.order !== null && t.busy === 0)}
+      ${btn('stop', '止める', t.order !== null && !tied)}
     </div>
     ${
       idle && ns

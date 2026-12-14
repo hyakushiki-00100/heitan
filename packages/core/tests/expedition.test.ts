@@ -7,6 +7,7 @@ import {
   finishX,
   newTeam,
   orderScout,
+  answerDusk,
   orderWork,
   sponsorCutX,
   startExpedition,
@@ -84,6 +85,44 @@ describe('D 登山 v3a', () => {
     expect(r.sponsorNext).toBe(s.rules.sponsorBase - r.sponsorCut);
     expect(sponsorCutX(s, 100000)).toBe(s.rules.sponsorBase);
     expect(sponsorCutX(s, 0)).toBe(0);
+  });
+
+  it('夕方に道の途中の隊へ問いかけ、ビバークは止まり、夜も進むは動き続ける', () => {
+    const mk = () => {
+      const s = createExpedition(4);
+      startExpedition(s, suggestBuyX(s));
+      while (s.min % 1440 !== 16 * 60 + 40) tickX(s);
+      expect(orderScout(s, 't1', 'n1').ok).toBe(true);
+      while (s.min % 1440 !== 17 * 60) tickX(s);
+      expect(s.asks).toContain('t1');
+      return s;
+    };
+    const a = mk();
+    expect(answerDusk(a, 't1', 'halt').ok).toBe(true);
+    const t0 = a.teams[0]!.pos!.t;
+    while (a.min % 1440 !== 5 * 60) tickX(a);
+    expect(a.teams[0]!.pos!.t).toBe(t0);
+    while (a.min % 1440 !== 6 * 60) tickX(a); // 朝6時から続きを動く
+    expect(a.teams[0]!.night).toBeUndefined();
+
+    const b = mk();
+    expect(answerDusk(b, 't1', 'push').ok).toBe(true);
+    const u0 = b.teams[0]!.pos!.t;
+    for (let i = 0; i < 6 * 4; i++) tickX(b); // 21:00 まで
+    const moved = b.teams[0]!.pos === null || b.teams[0]!.pos!.t > u0 + 0.05;
+    expect(moved).toBe(true);
+
+    const c = mk();
+    tickX(c); // 答えないと 17:10 に既定の扱い
+    expect(c.asks).toEqual([]);
+  });
+
+  it('食料パックを開けている間でも命令は受けられる', () => {
+    const s = createExpedition(4);
+    startExpedition(s, suggestBuyX(s));
+    const t = s.teams[0]!;
+    t.busy = 3;
+    expect(orderScout(s, 't1', 'n1').ok).toBe(true);
   });
 
   it('ボットが最後まで遊べて、帳簿がずれない', () => {
