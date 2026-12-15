@@ -1,22 +1,30 @@
 /**
  * D 登山 v3a: 隊・時刻・地点(俯瞰の地図)・探査→確定→工作・テント・運搬・アタック・回収・撤収・ゴミ。
- * 設計: docs/d-v3-design.md。数値はすべて自作の仮値(手本の数値は使わない)。
- * 1刻み=10分。活動は 6:00〜18:00、夜は寝る。食事は 6:00 / 12:00 / 18:00。
+ * 仕様: docs/d-model-spec.md(手本の仕様の書き起こし)。手本の数値が分かる所は手本に合わせ、
+ * 分からない所は「仮」と書いた自作の値を使う。
+ * 1刻み=10分。食事は 5:00〜6:00 と 18:00〜19:00(携帯食料を持つ隊だけ)。活動は 6:00 から暗くなるまで。
  */
 import { Rng } from './rng';
 
 // ---------------- 物資 ----------------
-export type XItem = 'pack' | 'meal' | 'tent' | 'rope' | 'wall';
-export const X_ITEMS: XItem[] = ['pack', 'meal', 'tent', 'rope', 'wall'];
-export const X_ITEM_NAME: Record<XItem, string> = { pack: '食料パック', meal: '携帯食', tent: 'テント', rope: '固定ロープ', wall: '登壁具' };
-/** 1つの重さ(kg) */
-export const X_ITEM_KG: Record<XItem, number> = { pack: 8, meal: 1.3, tent: 4, rope: 7, wall: 9 };
-/** 1つの値段 */
-export const X_ITEM_PRICE: Record<XItem, number> = { pack: 5, meal: 1.5, tent: 15, rope: 12, wall: 18 };
-/** 食料パック1つ = 携帯食 6食 */
-export const MEALS_PER_PACK = 6;
+/** 手本の6種の物資と、食料パックを開けてできる携帯食料。rope=登攀セット、wall=登壁セット、level=整地セット、oxy=酸素ボンベ */
+export type XItem = 'pack' | 'meal' | 'tent' | 'rope' | 'wall' | 'level' | 'oxy';
+export const X_ITEMS: XItem[] = ['pack', 'meal', 'tent', 'rope', 'wall', 'level', 'oxy'];
+/** 計画で買える物(携帯食料は買えない。パックを開けて作る) */
+export const X_BUY_ITEMS: XItem[] = ['pack', 'tent', 'rope', 'wall', 'level', 'oxy'];
+export const X_ITEM_NAME: Record<XItem, string> = { pack: '食料パック', meal: '携帯食料', tent: 'テント', rope: '登攀セット', wall: '登壁セット', level: '整地セット', oxy: '酸素ボンベ' };
+/** 1つの重さ(kg)。手本どおり */
+export const X_ITEM_KG: Record<XItem, number> = { pack: 10, meal: 1, tent: 3, rope: 6, wall: 8, level: 5, oxy: 8 };
+/** 1つの値段(円)。手本どおり。携帯食料は売っていない */
+export const X_ITEM_PRICE: Record<XItem, number> = { pack: 3000, meal: 0, tent: 3000, rope: 3000, wall: 4000, level: 3000, oxy: 15000 };
+/** 食料パック1つ = 携帯食料10個(手本どおり) */
+export const MEALS_PER_PACK = 10;
+/** テント1張に入れる人数(手本どおり) */
+export const TENT_CAP = 3;
+/** 登攀セット・登壁セット1つで工作できる長さ(m。手本どおり) */
+export const KIT_M = 50;
 export type XStock = Record<XItem, number>;
-export const emptyX = (): XStock => ({ pack: 0, meal: 0, tent: 0, rope: 0, wall: 0 });
+export const emptyX = (): XStock => ({ pack: 0, meal: 0, tent: 0, rope: 0, wall: 0, level: 0, oxy: 0 });
 export const stockKg = (st: XStock): number => X_ITEMS.reduce((a, k) => a + st[k] * X_ITEM_KG[k], 0);
 
 // ---------------- 地図 ----------------
@@ -119,6 +127,8 @@ export interface XMember {
   stats: Record<XStat, number>;
   /** 体力 0〜100。0 で倒れる(自分で動けない) */
   hp: number;
+  /** 満腹度 0〜99(手本: 99→0 は BC でじっとしていて4日と3時間) */
+  full: number;
   team: string;
   summit: boolean;
   /** 遠征の終わりに BC にいなかった */
@@ -131,7 +141,9 @@ export type XOrder =
   | { kind: 'work'; to: string }
   | { kind: 'pitch' }
   | { kind: 'strike' }
-  | { kind: 'collect'; to: string };
+  | { kind: 'collect'; to: string }
+  /** 食料パックを開ける(from: 隊の荷か、いる地点の置き物か) */
+  | { kind: 'open'; from: 'load' | 'node' };
 
 export interface XTeam {
   id: string;
@@ -147,9 +159,11 @@ export interface XTeam {
   home: string;
   /** 食料パックを開ける・テントを張るなど、手が離せない残りの刻み */
   busy: number;
+  /** 食事中の残りの刻み(この間は進まない) */
+  eating?: number;
   /** 今していること(画面用) */
   doing: string;
-  /** 夕方の判断: halt = その場でビバーク(翌朝まで止まる)、push = 夜も行動を続ける(翌朝まで) */
+  /** halt = 暗くなって道の途中でビバーク(翌朝まで止まる)、push = 強行(夜も行動を続ける) */
   night?: 'halt' | 'push';
 }
 
@@ -168,10 +182,51 @@ export interface NodeState {
   stock: XStock;
 }
 
-export type XWeather = 'sun' | 'cloud' | 'snow' | 'storm';
-export const X_WEATHER_NAME: Record<XWeather, string> = { sun: '晴れ', cloud: '曇り', snow: '雪', storm: '嵐' };
-const WX_MOVE: Record<XWeather, number> = { sun: 1, cloud: 0.9, snow: 0.6, storm: 0 };
-const WX_WORK: Record<XWeather, number> = { sun: 1, cloud: 0.85, snow: 0.45, storm: 0 };
+/** 手本の7種: 快晴/晴/風/曇り/雪/大雪/吹雪 */
+export type XWeather = 'clear' | 'sun' | 'wind' | 'cloud' | 'snow' | 'heavy' | 'blizzard';
+export const X_WEATHERS: XWeather[] = ['clear', 'sun', 'wind', 'cloud', 'snow', 'heavy', 'blizzard'];
+export const X_WEATHER_NAME: Record<XWeather, string> = { clear: '快晴', sun: '晴', wind: '風', cloud: '曇り', snow: '雪', heavy: '大雪', blizzard: '吹雪' };
+/** 速さの倍率(仮。並びは手本: 風・雪で遅く、大雪でさらに遅い。吹雪は迷走(v3c)が入るまで動けないことにする) */
+const WX_MOVE: Record<XWeather, number> = { clear: 1, sun: 1, wind: 0.8, cloud: 1, snow: 0.8, heavy: 0.5, blizzard: 0 };
+const WX_WORK: Record<XWeather, number> = { clear: 1, sun: 1, wind: 0.8, cloud: 0.95, snow: 0.7, heavy: 0.4, blizzard: 0 };
+/** 気温の下がり方(℃) */
+const WX_COLD: Record<XWeather, number> = { clear: 0, sun: 0, wind: 2, cloud: 1, snow: 3, heavy: 5, blizzard: 8 };
+
+/** 月(3月〜1月。手本どおり)。month は 1〜12 */
+export const X_MONTHS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1];
+/** 月の説明(手本の傾向を自作の文で) */
+export const X_MONTH_NOTE: Record<number, string> = {
+  3: '天気は変わりやすい。標準的',
+  4: '春。天気は安定に向かう',
+  5: '暖かくなり、登りやすい',
+  6: '天気が安定し、日が長い。いちばん登りやすい',
+  7: 'モンスーン。悪天候が多く、雪崩も多い',
+  8: 'モンスーンが続く。一年でいちばん暖かい',
+  9: '暖かく安定していて、登りやすい',
+  10: 'とても安定している。じっくり挑める',
+  11: '安定しているが、日が短く動ける時間が短い',
+  12: '本格的な冬。天気が厳しい',
+  1: '厳冬期。いちばん難しい',
+};
+/** 月ごとの天気の出やすさ(X_WEATHERS の順。仮。傾向は手本どおり) */
+const MONTH_WX: Record<number, number[]> = {
+  3: [12, 22, 16, 20, 18, 8, 4],
+  4: [16, 26, 14, 18, 16, 6, 4],
+  5: [22, 28, 12, 16, 14, 5, 3],
+  6: [26, 30, 10, 16, 12, 4, 2],
+  7: [5, 12, 8, 25, 28, 16, 6],
+  8: [6, 14, 8, 26, 26, 14, 6],
+  9: [20, 28, 12, 18, 14, 5, 3],
+  10: [30, 30, 12, 14, 9, 3, 2],
+  11: [24, 28, 18, 14, 10, 4, 2],
+  12: [12, 18, 24, 14, 16, 8, 8],
+  1: [8, 14, 28, 12, 18, 10, 10],
+};
+/** 暗くなる時刻(分。仮。手本: 11月は日が短く、6月は日が長い) */
+const MONTH_DARK: Record<number, number> = { 3: 1110, 4: 1140, 5: 1140, 6: 1170, 7: 1170, 8: 1140, 9: 1110, 10: 1080, 11: 1050, 12: 1050, 1: 1050 };
+/** 寒さ(℃。冬は下がる。仮) */
+const MONTH_COLD: Record<number, number> = { 3: 4, 4: 2, 5: 0, 6: 0, 7: 0, 8: 0, 9: 1, 10: 3, 11: 6, 12: 10, 1: 12 };
+export const darkAt = (s: XState): number => MONTH_DARK[s.month] ?? 1110;
 
 export interface XLog {
   min: number;
@@ -190,27 +245,40 @@ export interface XResult {
   surplusKg: number;
   /** ゴミで減る来年の協賛金 */
   sponsorCut: number;
-  /** 来年の協賛金(= sponsorBase − sponsorCut) */
+  /** 来年の協賛金(= sponsor − sponsorCut) */
   sponsorNext: number;
   gone: string[];
   journal: { day: number; text: string }[];
 }
 
 export interface XRules {
-  money: number;
-  /** 何も残さなければもらえる来年の協賛金 */
-  sponsorBase: number;
-  /** ゴミ1kgごとに減る協賛金(sponsorBase で頭打ち) */
+  /** 隊員積立金(1人。手本どおり) */
+  fundPer: number;
+  /** 渡航費用(1人。手本どおり) */
+  travelPer: number;
+  /** 登山料(山ごと。値は仮) */
+  fee: number;
+  /** 協賛金(今年。値は仮)。何も残さなければ来年も同じだけもらえる */
+  sponsor: number;
+  /** ゴミ1kgごとに減る来年の協賛金(仮。sponsor で頭打ち) */
   sponsorCutPerKg: number;
-  /** 1人が持てる重さ = base + 運搬 × per */
+  /** 1人が持てる重さ = base + 運搬 × per(仮。手本の式はわからない) */
   capBase: number;
   capPer: number;
 }
-export const X_RULES: XRules = { money: 1000, sponsorBase: 400, sponsorCutPerKg: 4, capBase: 10, capPer: 0.4 };
+export const X_RULES: XRules = { fundPer: 100000, travelPer: 16000, fee: 300000, sponsor: 500000, sponsorCutPerKg: 5000, capBase: 10, capPer: 0.4 };
 
-/** ゴミ kg で減る来年の協賛金(手本: ゴミを残すと協賛金が得られなくなる。減り方は自作) */
+/** 予算の内訳(送料は手本の計算がわからないので入れない) */
+export function budgetX(s: XState): { fund: number; sponsor: number; fee: number; travel: number; total: number } {
+  const n = s.members.length;
+  const fund = s.rules.fundPer * n;
+  const travel = s.rules.travelPer * n;
+  return { fund, sponsor: s.rules.sponsor, fee: s.rules.fee, travel, total: fund + s.rules.sponsor - s.rules.fee - travel };
+}
+
+/** ゴミ kg で減る来年の協賛金(手本: ゴミを残すと協賛金が得られなくなる。減り方は仮) */
 export function sponsorCutX(s: XState, kg: number): number {
-  return Math.min(s.rules.sponsorBase, Math.round(kg * s.rules.sponsorCutPerKg));
+  return Math.min(s.rules.sponsor, Math.round(kg * s.rules.sponsorCutPerKg));
 }
 
 export interface XState {
@@ -227,7 +295,12 @@ export interface XState {
   edges: Record<string, EdgeState>;
   /** 日ごとの天気(添字 0 = 1日目) */
   weather: XWeather[];
+  /** 登る月(1〜12) */
+  month: number;
   bought: XStock;
+  /** BC に最初から張ってあるテント(買い物とは別。撤去して持って行ける) */
+  bcTents: number;
+  /** 使えるお金(予算 − 買い物) */
   money: number;
   /** 食べた食数 */
   eaten: number;
@@ -235,13 +308,39 @@ export interface XState {
   journal: { day: number; text: string }[];
   result: XResult | null;
   nextTeam: number;
-  /** 夕方の判断を待っている隊(17:00 に問い、答えがなければ 17:10 に「引き返す」を選んだことにする) */
+  /** 「今日はもう引き上げたい」と言ってきて、返事を待っている隊 */
   asks?: string[];
 }
 
 const NAMES = ['沢井', '森', '葛西', '早川', '三島', '吉岡', '南', '有村', '桐生', '野口'];
 
-export function createExpedition(seed: number, rules: XRules = X_RULES, mountainId = 'shirasagi'): XState {
+function genWeather(seed: number, month: number, days: number): XWeather[] {
+  const rng = new Rng(seed * 31 + month * 7919);
+  const w = MONTH_WX[month] ?? MONTH_WX[3]!;
+  const sum = w.reduce((a, b) => a + b, 0);
+  const out: XWeather[] = [];
+  for (let d = 0; d < days + 2; d++) {
+    const prev = out[d - 1];
+    if (prev && rng.next() < 0.5) {
+      out.push(prev);
+      continue;
+    }
+    let v = rng.next() * sum;
+    let i = 0;
+    while (i < w.length - 1 && v >= w[i]!) v -= w[i++]!;
+    out.push(X_WEATHERS[i]!);
+  }
+  return out;
+}
+
+/** 計画で月を選ぶ(天気が選び直しになる) */
+export function setMonthX(s: XState, month: number): void {
+  if (s.phase !== 'plan' || !X_MONTHS.includes(month)) return;
+  s.month = month;
+  s.weather = genWeather(s.seed, month, s.mountain.days);
+}
+
+export function createExpedition(seed: number, rules: XRules = X_RULES, mountainId = 'shirasagi', month = 5): XState {
   const rng = new Rng(seed);
   const mountain = X_MOUNTAINS.find((m) => m.id === mountainId) ?? X_MOUNTAINS[0]!;
   const r = (lo: number, hi: number) => rng.int(lo, hi);
@@ -250,20 +349,11 @@ export function createExpedition(seed: number, rules: XRules = X_RULES, mountain
     name,
     stats: { climb: r(35, 65), wall: r(25, 60), scout: r(25, 65), carry: r(35, 70), lead: r(25, 65) },
     hp: 100,
+    full: 99,
     team: 't1',
     summit: false,
   }));
-  const days = mountain.days;
-  const weather: XWeather[] = [];
-  for (let d = 0; d < days + 2; d++) {
-    const prev = weather[d - 1];
-    if (prev && rng.next() < 0.5) {
-      weather.push(prev);
-      continue;
-    }
-    const v = rng.next();
-    weather.push(v < 0.45 ? 'sun' : v < 0.75 ? 'cloud' : v < 0.92 ? 'snow' : 'storm');
-  }
+  const weather = genWeather(seed, month, mountain.days);
   const nodes: Record<string, NodeState> = {};
   for (const n of mountain.nodes) nodes[n.id] = { seen: false, visited: false, tents: 0, stock: emptyX() };
   const edges: Record<string, EdgeState> = {};
@@ -280,14 +370,17 @@ export function createExpedition(seed: number, rules: XRules = X_RULES, mountain
     nodes,
     edges,
     weather,
+    month,
     bought: emptyX(),
-    money: rules.money,
+    bcTents: Math.ceil(members.length / TENT_CAP),
+    money: 0,
     eaten: 0,
     log: [],
     journal: [],
     result: null,
     nextTeam: 1,
   };
+  s.money = budgetX(s).total;
   return s;
 }
 
@@ -304,8 +397,8 @@ export const clock = (min: number): string => {
 };
 export const weatherToday = (s: XState): XWeather => s.weather[dayOf(s.min) - 1] ?? 'cloud';
 export const weatherTomorrow = (s: XState): XWeather => s.weather[dayOf(s.min)] ?? 'cloud';
-/** 気温(高いほど寒い。嵐で下がる) */
-export const tempAt = (s: XState, alt: number): number => Math.round(30 - (alt / 1000) * 6.5 - (weatherToday(s) === 'storm' ? 6 : weatherToday(s) === 'snow' ? 3 : 0));
+/** 気温(高いほど寒い。天気と月で下がる) */
+export const tempAt = (s: XState, alt: number): number => Math.round(30 - (alt / 1000) * 6.5 - WX_COLD[weatherToday(s)] - (MONTH_COLD[s.month] ?? 0));
 export const edgesOf = (s: XState, nid: string): XEdge[] => s.mountain.edges.filter((e) => e.a === nid || e.b === nid);
 export const other = (e: XEdge, nid: string): string => (e.a === nid ? e.b : e.a);
 export const edgeBetween = (s: XState, a: string, b: string): XEdge | undefined => s.mountain.edges.find((e) => (e.a === a && e.b === b) || (e.a === b && e.b === a));
@@ -320,8 +413,10 @@ export const edgeWork = (s: XState, e: XEdge): number => {
   const up = node(s, e.b).alt - node(s, e.a).alt;
   return (edgeLen(s, e) / 400 + up / 150) * KIND_WORK[e.kind];
 };
-/** 工作に使う道具の数 */
-export const edgeKitNeed = (s: XState, e: XEdge): number => Math.max(1, Math.ceil(edgeWork(s, e) / 3));
+/** 道の長さ(m。高さも含めた斜めの長さ) */
+export const edgeRouteM = (s: XState, e: XEdge): number => Math.hypot(edgeLen(s, e), node(s, e.b).alt - node(s, e.a).alt);
+/** 工作に使う道具の数(手本: 1セットで50m) */
+export const edgeKitNeed = (s: XState, e: XEdge): number => Math.max(1, Math.ceil(edgeRouteM(s, e) / KIT_M));
 export const memberCap = (s: XState, m: XMember): number => s.rules.capBase + m.stats.carry * s.rules.capPer;
 export const teamMembers = (s: XState, t: XTeam): XMember[] => t.members.map((id) => member(s, id));
 export const teamCap = (s: XState, t: XTeam): number => Math.round(teamMembers(s, t).reduce((a, m) => a + (m.hp > 0 ? memberCap(s, m) : 0), 0));
@@ -337,7 +432,7 @@ export function loadFactor(s: XState, t: XTeam): number {
   const cap = teamCap(s, t);
   const kg = teamKg(t);
   if (cap <= 0 || kg > cap) return 0;
-  return 1 - (0.4 * kg) / cap;
+  return 1 - (0.5 * kg) / cap;
 }
 
 /** この隊が道を from から歩き切るのにかかる時間(時間)。歩けなければ Infinity */
@@ -406,25 +501,26 @@ const say = (s: XState, text: string, t?: XTeam, stop = false): void => {
 
 // ---------------- 計画 ----------------
 export function planCostX(buy: XStock): number {
-  return X_ITEMS.reduce((a, k) => a + buy[k] * X_ITEM_PRICE[k], 0);
+  return X_BUY_ITEMS.reduce((a, k) => a + buy[k] * X_ITEM_PRICE[k], 0);
 }
-/** 素朴なおすすめの買い物 */
+/** 自動設定の買い物。食料は手本の自動設定と同じ「人数 × 作戦可能日数 × 1日2食」。道具は南の雪稜の工作の分 + 予備(仮) */
 export function suggestBuyX(s: XState): XStock {
   const n = s.members.length;
-  // 一番易しそうなルート(南の雪稜)の工作に要る道具 + 予備
   const south = ['BC-n1', 'n1-n2', 'n2-n3', 'n3-n4', 'n4-n5', 'n5-n6', 'n6-S'].map((id) => s.mountain.edges.find((e) => e.id === id)).filter((e): e is XEdge => !!e);
   const rope = south.filter((e) => EDGE_KIT[e.kind] === 'rope').reduce((a, e) => a + edgeKitNeed(s, e), 0);
   const wall = south.filter((e) => EDGE_KIT[e.kind] === 'wall').reduce((a, e) => a + edgeKitNeed(s, e), 0);
-  return { pack: Math.ceil((n * 3 * 22) / MEALS_PER_PACK), meal: n * 6, tent: 6, rope: rope + 2, wall: wall + 1 };
+  return { ...emptyX(), pack: Math.ceil((n * s.mountain.days * 2) / MEALS_PER_PACK), tent: 6, rope: rope + 4, wall: wall + 2 };
 }
 export function startExpedition(s: XState, buy: XStock): { ok: boolean; error?: string } {
   if (s.phase !== 'plan') return { ok: false, error: 'もう出発している' };
   if (X_ITEMS.some((k) => buy[k] < 0 || !Number.isInteger(buy[k]))) return { ok: false, error: '数が正しくない' };
+  if (buy.meal > 0) return { ok: false, error: '携帯食料は買えない(食料パックを開けて作る)' };
   const cost = planCostX(buy);
   if (cost > s.money) return { ok: false, error: `お金が足りない(${cost} / ${s.money})` };
   s.money -= cost;
   s.bought = { ...buy };
   s.nodes.BC!.stock = { ...buy };
+  s.nodes.BC!.tents = s.bcTents;
   s.nodes.BC!.seen = true;
   s.nodes.BC!.visited = true;
   reveal(s, 'BC');
@@ -432,7 +528,7 @@ export function startExpedition(s: XState, buy: XStock): { ok: boolean; error?: 
   s.nextTeam = 2;
   s.phase = 'run';
   s.journal.push({ day: 1, text: `BC設営(${node(s, 'BC').alt}m)・登山開始` });
-  say(s, `${s.mountain.name}のBCに着いた。まず隊を分けて、探査に出そう`, undefined, true);
+  say(s, `${s.mountain.name}のBCに着いた(${s.month}月)。食料パックを開けて携帯食料を作り、隊を分けて探査に出そう`, undefined, true);
   return { ok: true };
 }
 
@@ -444,8 +540,8 @@ function reveal(s: XState, nid: string): void {
 }
 
 // ---------------- 編成・積み替え ----------------
-/** テントの設営・撤去の最中で手が離せない(食料パックを開けている間は、命令は受けられる) */
-export const xTied = (t: XTeam): boolean => t.busy > 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike');
+/** テントの設営・撤去、食料パックの開封の最中で手が離せない */
+export const xTied = (t: XTeam): boolean => t.busy > 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike' || t.order?.kind === 'open');
 const idle = (t: XTeam): boolean => t.at !== null && t.order === null && !xTied(t);
 
 export function newTeam(s: XState, fromTeam: string, memberIds: string[]): { ok: boolean; error?: string; team?: XTeam } {
@@ -515,6 +611,17 @@ export function setHome(s: XState, teamId: string): void {
   if (t && t.at && (s.nodes[t.at]!.tents > 0 || node(s, t.at).base)) t.home = t.at;
 }
 
+/** 食料パックを1つ開けて、携帯食料10個にする(隊の荷か、いる地点の置き物から)。手が離せない(時間は仮) */
+export function orderOpen(s: XState, teamId: string, from: 'load' | 'node'): { ok: boolean; error?: string } {
+  const t = team(s, teamId);
+  if (!t || s.phase !== 'run' || !t.at || t.order || xTied(t)) return { ok: false, error: '地点で止まっている隊だけ' };
+  if ((from === 'load' ? t.load.pack : s.nodes[t.at]!.stock.pack) <= 0) return { ok: false, error: '食料パックがない' };
+  t.order = { kind: 'open', from };
+  t.busy = OPEN_TICKS;
+  t.doing = '食料パックを開封';
+  return { ok: true };
+}
+
 // ---------------- 命令 ----------------
 type R = { ok: boolean; error?: string };
 const ready = (s: XState, t: XTeam | undefined): t is XTeam => !!t && s.phase === 'run' && !xTied(t);
@@ -523,15 +630,21 @@ const ready = (s: XState, t: XTeam | undefined): t is XTeam => !!t && s.phase ==
 export function orderMove(s: XState, teamId: string, to: string, attack = false): R {
   const t = team(s, teamId);
   if (!ready(s, t)) return { ok: false, error: '今は命令できない' };
-  // 道の途中なら、まず近い方の端へ向かう(path には、今の道の行き先より先の地点だけを入れる)
+  // 道の途中なら、今いる道のどちらかの端へ向かう(今いる道は、探査中でも歩いて戻れる)。
+  // path には、今の道の端より先の地点だけを入れる
   let start = t.at;
   let flip = false;
+  let path: string[] | null = null;
   if (!start && t.pos) {
-    flip = t.pos.t < 0.5 && t.pos.to !== to;
+    const fwd = t.pos.to === to ? [] : pathTo(s, t, t.pos.to, to, attack);
+    const back = t.pos.from === to ? [] : pathTo(s, t, t.pos.from, to, attack);
+    // 探査で行き先が分かっていない道は、先へは抜けられない(戻るだけ)
+    const fwdOk = fwd !== null && s.edges[t.pos.edge]!.know !== 'unknown';
+    flip = back !== null && (!fwdOk || (t.pos.t < 0.5 && t.pos.to !== to));
     start = flip ? t.pos.from : t.pos.to;
-  }
+    path = flip ? back : fwdOk ? fwd : null;
+  } else if (start) path = start === to ? [] : pathTo(s, t, start, to, attack);
   if (!start) return { ok: false, error: '今は命令できない' };
-  const path = start === to ? [] : pathTo(s, t, start, to, attack);
   if (path === null) return { ok: false, error: attack ? '頂上まで確定したルートがない' : '通れる道がない' };
   if (t.pos && flip) t.pos = { ...t.pos, from: t.pos.to, to: t.pos.from, t: 1 - t.pos.t };
   if (!t.pos && !path.length) return { ok: false, error: 'もうそこにいる' };
@@ -596,7 +709,6 @@ export function orderPitch(s: XState, teamId: string): R {
   const t = team(s, teamId);
   if (!ready(s, t) || !t.at) return { ok: false, error: '地点で止まっている隊だけ' };
   const n = node(s, t.at);
-  if (n.base) return { ok: false, error: 'BCには大テントがある' };
   if (s.nodes[t.at]!.tents >= n.campMax) return { ok: false, error: n.campMax ? 'もう張れる場所がない' : 'ここはテントを張れない' };
   if (t.load.tent <= 0) return { ok: false, error: 'テントを持っていない' };
   t.order = { kind: 'pitch' };
@@ -630,7 +742,8 @@ export function orderCollect(s: XState, teamId: string, to: string): R {
 export function orderStop(s: XState, teamId: string): void {
   const t = team(s, teamId);
   if (!t || xTied(t)) return;
-  t.night = undefined;
+  t.night = t.night === 'push' ? undefined : t.night;
+  s.asks = (s.asks ?? []).filter((id) => id !== teamId);
   // 道の途中で止めると、そこで待つ(探査・回収の途中なら、その道はまだ分からない・回収していないまま)
   t.order = null;
   t.doing = t.pos ? '道の途中で待機' : '待機';
@@ -638,10 +751,17 @@ export function orderStop(s: XState, teamId: string): void {
 
 // ---------------- 1刻み(10分) ----------------
 const DAY_START = 6 * 60;
-const DAY_END = 18 * 60;
-/** 移動だけは暗くなるまで続ける */
-const WALK_END = 20 * 60;
-const MEALS = [6 * 60, 12 * 60, 18 * 60];
+/** 食事の時刻(手本: 5:00〜6:00 と 18:00〜19:00) */
+const MEALS = [5 * 60, 18 * 60];
+const MEAL_TICKS = 6;
+/** 食料パックを開けるのにかかる刻み(仮) */
+const OPEN_TICKS = 3;
+/** 行動中の隊が「今日はもう引き上げたい」と言ってくる時刻(仮。手本: 昼過ぎに渋りだす) */
+const ASK_AT = 16 * 60;
+/** 満腹度: 1食で戻る量・1時間に減る量(仮。手本: じっとしていて 99→0 が 4日と3時間 ≒ 1時間に1) */
+const FULL_MEAL = 50;
+const FULL_REST = 1;
+const FULL_ACTIVE = 2;
 
 /** 10分進める */
 export function tickX(s: XState): void {
@@ -660,125 +780,91 @@ export function tickX(s: XState): void {
     const w = weatherToday(s);
     say(s, `${dayOf(s.min)}日目の朝。天気は${X_WEATHER_NAME[w]}、明日は${X_WEATHER_NAME[weatherTomorrow(s)]}の見込み(残り${s.mountain.days - dayOf(s.min) + 1}日)`, undefined, true);
   }
-  if (hm === DAY_START) for (const t of s.teams) t.night = undefined;
+  if (hm === DAY_START) for (const t of s.teams) if (t.night === 'halt') t.night = undefined;
   if (MEALS.includes(hm)) for (const t of s.teams) eat(s, t);
-  if (hm === DAY_END - 60) askDusk(s);
-  if (hm === DAY_END - 50) for (const id of [...(s.asks ?? [])]) answerDusk(s, id, 'auto');
-  const day = hm >= DAY_START && hm < DAY_END;
-  const dusk = hm >= DAY_END && hm < WALK_END;
-  if (hm === WALK_END)
-    for (const t of s.teams) if (t.pos && t.order && t.night !== 'push' && t.night !== 'halt') say(s, '暗くなったので、その場でビバークする(明日の朝に続ける)', t);
+  if (hm === ASK_AT) askRetreat(s);
+  const dark = darkAt(s);
+  if (hm === dark) {
+    for (const t of s.teams) {
+      if (t.night === 'push' || !t.order || t.order.kind === 'open') continue;
+      if (t.pos) {
+        t.night = 'halt';
+        t.doing = 'ビバーク';
+        say(s, '暗くなったので、その場でビバークする(明日の朝に続ける)', t, true);
+      }
+    }
+    s.asks = [];
+  }
+  const day = hm >= DAY_START && hm < dark;
   for (const t of [...s.teams]) {
     const halted = t.night === 'halt';
     const pushing = t.night === 'push' && !day;
-    const walking = !halted && dusk && t.pos !== null && (t.order?.kind === 'move' || t.order?.kind === 'scout' || t.order?.kind === 'collect');
-    const moving = (day && !halted) || walking || pushing;
-    if (moving) act(s, t, pushing ? NIGHT_SPEED : 1);
+    const moving = (day && !halted) || pushing;
+    const eatingNow = (t.eating ?? 0) > 0;
+    if (eatingNow) t.eating!--;
+    else if (moving || (t.busy > 0 && t.order?.kind === 'open')) act(s, t, pushing ? NIGHT_SPEED : 1);
     if (t.night === 'push' && !t.order && t.busy === 0) t.night = undefined;
-    body(s, t, day || walking || pushing, halted, pushing);
+    body(s, t, (day || pushing) && !eatingNow, halted, pushing);
   }
 }
 
-/** 夜の行動は遅い */
+/** 夜の行動は遅い(仮。手本: 日が落ちると行動速度がさらに落ちる) */
 const NIGHT_SPEED = 0.5;
 
-/** 夕方の判断が要る隊: 道の途中で、工作・探査・回収をしている隊と、20時までに着きそうにない移動中の隊 */
-function needsDusk(s: XState, t: XTeam): boolean {
-  const o = t.order;
-  if (!o || !t.pos || t.night) return false;
-  if (o.kind === 'work' || o.kind === 'scout' || o.kind === 'collect') return true;
-  if (o.kind !== 'move') return false;
-  let h = (1 - t.pos.t) * edgeHours(s, t, edge(s, t.pos.edge), t.pos.from);
-  let at = t.pos.to;
-  for (const nx of o.path) {
-    const e = edgeBetween(s, at, nx);
-    if (!e) break;
-    h += edgeHours(s, t, e, at);
-    at = nx;
-  }
-  return !(h <= (WALK_END - (DAY_END - 60)) / 60);
+/** 行動中(移動・探査・工作・回収)で、帰還先にいない隊が「引き上げたい」と言ってくる */
+function askRetreat(s: XState): void {
+  s.asks = s.teams.filter((t) => t.order && t.order.kind !== 'open' && t.order.kind !== 'pitch' && t.order.kind !== 'strike' && !t.night && !(t.order.kind === 'move' && t.order.to === t.home)).map((t) => t.id);
+  for (const id of s.asks) say(s, '今日はもう遅いので、引き上げたい', team(s, id), true);
 }
 
-function askDusk(s: XState): void {
-  s.asks = s.teams.filter((t) => needsDusk(s, t)).map((t) => t.id);
-  for (const id of s.asks) say(s, '日が傾いてきた。どうする?(引き返す/その場でビバーク/夜も進む)', team(s, id), true);
-}
+/** retreat = 撤退させる(帰還先へ戻る。暗くなれば途中でビバーク)、push = 強行させる(暗くなっても遅い足で続ける) */
+export type XDuskChoice = 'retreat' | 'push';
+export const X_DUSK_NAME: Record<XDuskChoice, string> = { retreat: '撤退させる', push: '強行させる' };
 
-export type XDuskChoice = 'back' | 'halt' | 'push';
-export const X_DUSK_NAME: Record<XDuskChoice, string> = { back: '引き返す', halt: 'その場でビバーク', push: '夜も進む' };
-
-/** 夕方の問いに答える。'auto' は答えなかったとき(工作は戻る、探査・回収は半分を過ぎていれば進む、移動は20時まで歩く) */
-export function answerDusk(s: XState, teamId: string, c: XDuskChoice | 'auto'): R {
+/** 「引き上げたい」に答える。答えないままなら今の行動を続け、暗くなったらビバークする */
+export function answerDusk(s: XState, teamId: string, c: XDuskChoice): R {
   const t = team(s, teamId);
   if (!t || !(s.asks ?? []).includes(teamId)) return { ok: false, error: '問いかけていない隊' };
   s.asks = s.asks!.filter((id) => id !== teamId);
-  if (c === 'auto') {
-    callItADay(s, t);
+  if (c === 'push') {
+    t.night = 'push';
+    say(s, '強行する(暗くなっても進む。遅く、疲れる)', t);
     return { ok: true };
   }
-  if (c === 'back') {
-    const o = t.order;
-    if (o?.kind === 'move' && t.pos) {
-      t.order = null;
-      if (orderMove(s, t.id, t.pos.from).ok) say(s, `引き返して${node(s, t.pos.from).name}へ戻る`, t);
-      return { ok: true };
-    }
-    callItADay(s, t, true);
+  t.order = null;
+  if (t.at === t.home) {
+    t.doing = '待機';
+    say(s, '行動を切り上げた', t);
     return { ok: true };
   }
-  t.night = c;
-  t.doing = c === 'halt' ? 'ビバーク' : t.doing;
-  say(s, c === 'halt' ? 'その場でビバークする。明日の朝に続ける' : '夜も行動を続ける(暗いので遅く、疲れる)', t);
+  if (orderMove(s, t.id, t.home).ok) say(s, `撤退して${node(s, t.home).base ? 'BC' : node(s, t.home).name}へ戻る`, t);
+  else {
+    t.doing = t.pos ? '道の途中で待機' : '待機';
+    say(s, '帰還先へ戻る道がない。ここで待つ', t, true);
+  }
   return { ok: true };
 }
 
-/** 17:00: 工作の途中なら切り上げて下の地点へ戻る。探査・回収は半分を過ぎていれば最後まで行き、まだなら引き返す(v3b で無線の問いかけにする) */
-function callItADay(s: XState, t: XTeam, always = false): void {
-  const o = t.order;
-  if (!o || !t.pos) return;
-  if (o.kind === 'work') {
-    t.order = null;
-    if (orderMove(s, t.id, t.pos.from).ok) say(s, `日が傾いてきたので切り上げて、${node(s, t.pos.from).name}へ戻る`, t);
-    return;
-  }
-  if ((o.kind === 'scout' || o.kind === 'collect') && (always || t.pos.t < 0.5) && !(o.kind === 'scout' && o.turned)) {
-    if (o.kind === 'scout') {
-      o.turned = true;
-      t.pos = { ...t.pos, from: t.pos.to, to: t.pos.from, t: 1 - t.pos.t };
-      say(s, '日が傾いてきたので、探査を切り上げて引き返す', t);
-    } else {
-      t.order = null;
-      if (orderMove(s, t.id, t.pos.from).ok) say(s, '日が傾いてきたので、回収を切り上げて戻る', t);
-    }
-  }
-}
-
+/** 食事: 携帯食料を持つ隊だけが、その場で食べる。テントで待機中ならキャンプの携帯食料を先に食べる。
+ *  食べる物がない隊員は食べない(パックは自動では開けない)。食事は1時間かかる */
 function eat(s: XState, t: XTeam): void {
+  const at = t.at;
+  const waiting = !!at && !t.order && (s.nodes[at]!.tents > 0 || node(s, at).base === true);
+  let ate = 0;
   const hungry: string[] = [];
   for (const m of teamMembers(s, t)) {
-    if (t.load.meal <= 0) {
-      if (t.load.pack > 0) {
-        t.load.pack--;
-        t.load.meal += MEALS_PER_PACK;
-        t.busy = Math.max(t.busy, 3);
-      } else if (t.at && s.nodes[t.at]!.stock.meal > 0) {
-        s.nodes[t.at]!.stock.meal--;
-        t.load.meal++;
-      } else if (t.at && s.nodes[t.at]!.stock.pack > 0) {
-        s.nodes[t.at]!.stock.pack--;
-        t.load.meal += MEALS_PER_PACK;
-        t.busy = Math.max(t.busy, 3);
-      }
+    if (waiting && s.nodes[at!]!.stock.meal > 0) s.nodes[at!]!.stock.meal--;
+    else if (t.load.meal > 0) t.load.meal--;
+    else {
+      if (m.full < 30) hungry.push(m.name);
+      continue;
     }
-    if (t.load.meal > 0) {
-      t.load.meal--;
-      s.eaten++;
-    } else {
-      m.hp = Math.max(Math.min(m.hp, 5), m.hp - 10);
-      hungry.push(m.name);
-    }
+    s.eaten++;
+    ate++;
+    m.full = Math.min(99, m.full + FULL_MEAL);
   }
-  if (hungry.length) say(s, `食べる物がない(${hungry.join('・')})`, t, true);
+  if (ate) t.eating = MEAL_TICKS;
+  if (hungry.length) say(s, `携帯食料がなく、腹を空かせている(${hungry.join('・')})`, t, true);
 }
 
 /** 体力: 動く・働くと減り、夜にテントで寝ると戻る */
@@ -788,24 +874,25 @@ function body(s: XState, t: XTeam, day: boolean, halted = false, pushing = false
   const high = Math.max(0, (alt - 5500) / 500) * 0.4;
   const cap = teamCap(s, t);
   const loadR = cap > 0 ? teamKg(t) / cap : 0;
-  // テントに入れる人数(同じ地点の隊で分ける)
+  // テントに入れる人数(1張3人。同じ地点の隊で分ける。BC も同じ)
   let tentOk = false;
   if (at) {
-    if (at.base) tentOk = true;
-    else {
-      const room = s.nodes[at.id]!.tents * 2;
-      const before = s.teams.filter((o) => o.at === at.id && s.teams.indexOf(o) < s.teams.indexOf(t)).reduce((a, o) => a + o.members.length, 0);
-      tentOk = before + t.members.length <= room;
-    }
+    const room = s.nodes[at.id]!.tents * TENT_CAP;
+    const before = s.teams.filter((o) => o.at === at.id && s.teams.indexOf(o) < s.teams.indexOf(t)).reduce((a, o) => a + o.members.length, 0);
+    tentOk = before + t.members.length <= room;
   }
+  const active = day && !halted && (t.busy > 0 || (t.order !== null && WX_MOVE[weatherToday(s)] > 0));
   for (const m of teamMembers(s, t)) {
     let dh: number;
     if (day) {
-      const active = !halted && (t.busy > 0 || (t.order !== null && WX_MOVE[weatherToday(s)] > 0));
-      dh = active ? -(1.4 + 0.8 * loadR + high) - (pushing ? NIGHT_COST : 0) : at?.base ? 2 : tentOk ? 0.5 : -0.5 - high;
+      dh = active ? -(1.4 + 0.8 * loadR + high) - (pushing ? NIGHT_COST : 0) : at?.base && tentOk ? 2 : tentOk ? 0.5 : -0.5 - high;
     } else {
-      dh = at?.base ? 5 : tentOk ? 3.5 - high * 0.5 : -1 - high;
+      dh = at?.base && tentOk ? 5 : tentOk ? 3.5 - high * 0.5 : -1 - high;
     }
+    // 満腹度が減る。ひどく空腹だと BC にいても体力が落ちる(手本どおり。量は仮)
+    m.full = Math.max(0, m.full - (active ? FULL_ACTIVE : FULL_REST) / 6);
+    if (m.full <= 0) dh -= 4;
+    else if (m.full < 15) dh -= 1.5;
     // 疲れでは 5 より下がらない(倒れるのは事故とけが。v3c)
     const before = m.hp;
     m.hp = Math.min(100, Math.max(Math.min(before, 5), m.hp + dh / 6));
@@ -819,13 +906,13 @@ const NIGHT_COST = 1.2;
 function act(s: XState, t: XTeam, speed = 1): void {
   if (t.busy > 0) {
     t.busy--;
-    if (t.busy === 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike')) finishBusy(s, t);
+    if (t.busy === 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike' || t.order?.kind === 'open')) finishBusy(s, t);
     return;
   }
   const o = t.order;
   if (!o) return;
   if (WX_MOVE[weatherToday(s)] <= 0) {
-    t.doing = '嵐で動けない';
+    t.doing = `${X_WEATHER_NAME[weatherToday(s)]}で動けない`;
     return;
   }
   const dt = speed / 6;
@@ -947,19 +1034,26 @@ function finishBusy(s: XState, t: XTeam): void {
   const o = t.order!;
   const st = s.nodes[t.at!]!;
   const n = node(s, t.at!);
-  if (o.kind === 'pitch' && st.tents >= n.campMax) {
+  if (o.kind === 'open') {
+    const src = o.from === 'load' ? t.load : st.stock;
+    if (src.pack > 0) {
+      src.pack--;
+      src.meal += MEALS_PER_PACK;
+      say(s, `食料パックを開けた(携帯食料 ${src.meal}個)`, t);
+    } else say(s, '開ける食料パックがなかった', t);
+  } else if (o.kind === 'pitch' && st.tents >= n.campMax) {
     say(s, 'ほかの隊が先に張って、張る場所がなくなった', t);
   } else if (o.kind === 'strike' && st.tents <= 0) {
     say(s, 'ほかの隊が先にたたんでいた', t);
   } else if (o.kind === 'pitch') {
     t.load.tent--;
     st.tents++;
-    if (st.tents === 1) s.journal.push({ day: dayOf(s.min), text: `${n.name}にキャンプ設営(${n.alt}m)` });
+    if (st.tents === 1 && !n.base) s.journal.push({ day: dayOf(s.min), text: `${n.name}にキャンプ設営(${n.alt}m)` });
     say(s, `${n.name}にテントを張った(${st.tents}/${n.campMax}張)`, t, true);
   } else if (o.kind === 'strike') {
     st.tents--;
     t.load.tent++;
-    if (st.tents === 0) s.journal.push({ day: dayOf(s.min), text: `${n.name}のキャンプ撤去` });
+    if (st.tents === 0 && !n.base) s.journal.push({ day: dayOf(s.min), text: `${n.name}のキャンプ撤去` });
     say(s, `${n.name}のテントを1張たたんだ(残り${st.tents}張)`, t, true);
   }
   t.order = null;
@@ -1009,7 +1103,7 @@ export function garbageKg(s: XState, withTeams = true): number {
   return Math.round(kg);
 }
 
-/** 撤収できるか(全隊がBCにいるか)。forced なら、いない隊員は隊を去る */
+/** 撤収する。全隊が BC にいないとできない(手本どおり)。forced はシーズン切れのときだけ(いない隊員は隊を去る) */
 export function finishX(s: XState, forced = false): R {
   if (s.phase !== 'run') return { ok: false, error: '作戦中ではない' };
   const out = s.teams.filter((t) => t.at !== 'BC');
@@ -1020,39 +1114,31 @@ export function finishX(s: XState, forced = false): R {
     gone.push(m.name);
   }
   const garbage = garbageKg(s);
-  let surplus = stockKg(s.nodes.BC!.stock);
+  // 余剰: BC に持ち帰った使い残し(BC に最初からあったテントの分は数えない)
+  let surplus = stockKg(s.nodes.BC!.stock) + (s.nodes.BC!.tents - s.bcTents) * X_ITEM_KG.tent;
   for (const t of s.teams) if (t.at === 'BC') surplus += stockKg(t.load);
+  surplus = Math.max(0, surplus);
   const sponsorCut = sponsorCutX(s, garbage);
   const sumNames = s.members.filter((m) => m.summit).map((m) => m.name);
   s.journal.push({ day: dayOf(s.min), text: 'BC撤去・作戦終了' });
-  s.result = { summit: sumNames.length > 0, summiters: sumNames, days: dayOf(s.min), garbageKg: garbage, surplusKg: Math.round(surplus), sponsorCut, sponsorNext: s.rules.sponsorBase - sponsorCut, gone, journal: [...s.journal] };
+  s.result = { summit: sumNames.length > 0, summiters: sumNames, days: dayOf(s.min), garbageKg: garbage, surplusKg: Math.round(surplus), sponsorCut, sponsorNext: s.rules.sponsor - sponsorCut, gone, journal: [...s.journal] };
   s.phase = 'done';
   return { ok: true };
 }
 
 /** 帳簿の確認: 買った数 = 地点 + 隊の荷 + 張ったテント + 取り付けた道具 + 食べた数。ずれを返す(0 なら正しい) */
-export function xLedgerGap(s: XState): { food: number; tent: number; rope: number; wall: number } {
-  let pack = 0;
-  let meal = 0;
+export function xLedgerGap(s: XState): { food: number; tent: number; rope: number; wall: number; level: number; oxy: number } {
+  const sum = emptyX();
   let tent = 0;
-  let rope = 0;
-  let wall = 0;
   const add = (st: XStock) => {
-    pack += st.pack;
-    meal += st.meal;
-    tent += st.tent;
-    rope += st.rope;
-    wall += st.wall;
+    for (const k of X_ITEMS) sum[k] += st[k];
   };
   for (const n of s.mountain.nodes) {
     add(s.nodes[n.id]!.stock);
     tent += s.nodes[n.id]!.tents;
   }
   for (const t of s.teams) add(t.load);
-  for (const e of s.mountain.edges) {
-    if (EDGE_KIT[e.kind] === 'rope') rope += s.edges[e.id]!.kits;
-    else wall += s.edges[e.id]!.kits;
-  }
-  const food = pack * MEALS_PER_PACK + meal + s.eaten - (s.bought.pack * MEALS_PER_PACK + s.bought.meal);
-  return { food, tent: tent - s.bought.tent, rope: rope - s.bought.rope, wall: wall - s.bought.wall };
+  for (const e of s.mountain.edges) sum[EDGE_KIT[e.kind]] += s.edges[e.id]!.kits;
+  const food = sum.pack * MEALS_PER_PACK + sum.meal + s.eaten - (s.bought.pack * MEALS_PER_PACK + s.bought.meal);
+  return { food, tent: sum.tent + tent - s.bought.tent - s.bcTents, rope: sum.rope - s.bought.rope, wall: sum.wall - s.bought.wall, level: sum.level - s.bought.level, oxy: sum.oxy - s.bought.oxy };
 }

@@ -4,6 +4,9 @@
  */
 import {
   EDGE_KIT,
+  X_ITEMS,
+  answerDusk,
+  orderOpen,
   edgeKitNeed,
   X_ITEM_KG,
   confirmEdge,
@@ -20,6 +23,7 @@ import {
   orderScout,
   orderStrike,
   orderWork,
+  setHome,
   startExpedition,
   suggestBuyX,
   teamCap,
@@ -36,7 +40,7 @@ export type XBot = 'idle' | 'careful';
 const ROUTE = ['BC', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'S'];
 const CAMPS = ['n3', 'n5'];
 
-const idle = (t: XTeam) => t.at !== null && t.order === null && t.busy === 0;
+const idle = (t: XTeam) => t.at !== null && t.order === null && t.busy === 0 && !(t.eating ?? 0);
 const free = (s: XState, t: XTeam) => teamCap(s, t) - teamKg(t);
 function take(s: XState, t: XTeam, item: XItem, want: number): void {
   if (!t.at) return;
@@ -46,10 +50,19 @@ function take(s: XState, t: XTeam, item: XItem, want: number): void {
   if (n > 0) transfer(s, t.id, item, n);
 }
 function dropAll(s: XState, t: XTeam, keep: Partial<Record<XItem, number>> = {}): void {
-  for (const k of ['pack', 'meal', 'tent', 'rope', 'wall'] as XItem[]) {
+  for (const k of X_ITEMS) {
     const n = t.load[k] - (keep[k] ?? 0);
     if (n > 0) transfer(s, t.id, k, -n);
   }
+}
+/** 携帯食料を want 個持つ。足りなければ地点の携帯食料を取り、それも足りなければパックを開ける(開けたら true) */
+function meals(s: XState, t: XTeam, want: number): boolean {
+  if (!t.at || t.load.meal >= want) return false;
+  take(s, t, 'meal', want - t.load.meal);
+  if (t.load.meal >= want) return false;
+  if (s.nodes[t.at]!.stock.pack > 0) return orderOpen(s, t.id, 'node').ok;
+  if (t.load.pack > 0) return orderOpen(s, t.id, 'load').ok;
+  return false;
 }
 const minHp = (s: XState, t: XTeam) => Math.min(...t.members.map((id) => s.members.find((m) => m.id === id)!.hp));
 
@@ -78,7 +91,10 @@ function tired(s: XState, t: XTeam, home: string): boolean {
   if (hp > 80) rest.delete(t.id);
   if (!rest.has(t.id)) return false;
   const at = t.at!;
-  if (at !== 'BC' && s.nodes[at]!.tents === 0) orderMove(s, t.id, home);
+  const food = t.load.meal + t.load.pack + s.nodes[at]!.stock.meal + s.nodes[at]!.stock.pack;
+  // 食べる物がない所では休めない → BC へ下りる
+  if (at !== 'BC' && food === 0) orderMove(s, t.id, 'BC');
+  else if (at !== 'BC' && s.nodes[at]!.tents === 0) orderMove(s, t.id, home);
   return true;
 }
 
@@ -87,8 +103,10 @@ function lead(s: XState, t: XTeam, mem: { summitDone: boolean }): void {
   const at = t.at!;
   const fi = frontIndex(s);
   const home = baseCamp(s, fi < 0 ? ROUTE.length - 2 : fi);
+  // 一番高いキャンプを帰還先にする(夕方に撤退すると、そこへ戻る)
+  if (at === home) setHome(s, t.id);
   if (tired(s, t, home)) return;
-  take(s, t, 'pack', 3 - t.load.pack);
+  if (meals(s, t, t.members.length * 3)) return;
   if (fi < 0) {
     // ルートができた → 一番高いキャンプからアタック
     if (mem.summitDone) return;
@@ -97,7 +115,7 @@ function lead(s: XState, t: XTeam, mem: { summitDone: boolean }): void {
       return;
     }
     if (minHp(s, t) > 70 && s.min % 1440 < 8 * 60) {
-      dropAll(s, t, { meal: 6, pack: 1 });
+      dropAll(s, t, { meal: t.members.length * 2 });
       orderAttack(s, t.id);
     }
     return;
@@ -140,6 +158,7 @@ function carrier(s: XState, t: XTeam): void {
   if (at === 'BC') {
     if (late(s)) return;
     dropAll(s, t);
+    if (meals(s, t, t.members.length * 2)) return;
     take(s, t, 'tent', Math.max(0, 2 - s.nodes[target]!.tents));
     // 残りの道の工作に要る道具
     let rope = 0;
@@ -153,8 +172,8 @@ function carrier(s: XState, t: XTeam): void {
     const above = (k: 'rope' | 'wall') => ROUTE.slice(1).reduce((x, n) => x + s.nodes[n]!.stock[k], 0) + s.teams.reduce((x, o) => x + (o === t ? 0 : o.load[k]), 0);
     take(s, t, 'wall', wall - above('wall'));
     take(s, t, 'rope', rope - above('rope'));
-    const upFood = ROUTE.slice(1).reduce((x, n) => x + s.nodes[n]!.stock.pack, 0);
-    if (upFood < 12) take(s, t, 'pack', 99);
+    const upFood = ROUTE.slice(1).reduce((x, n) => x + s.nodes[n]!.stock.pack * 10 + s.nodes[n]!.stock.meal, 0);
+    if (upFood < 80) take(s, t, 'pack', 99);
     if (teamKg(t) > 0) orderMove(s, t.id, target);
     return;
   }
@@ -163,7 +182,12 @@ function carrier(s: XState, t: XTeam): void {
       orderPitch(s, t.id);
       return;
     }
-    dropAll(s, t, { meal: 4, pack: 1 });
+    // 上のキャンプでは、置いたパックを開けておく(待機中の隊はキャンプの携帯食料を食べる)
+    dropAll(s, t, { meal: t.members.length * 2 });
+    if (s.nodes[at]!.stock.meal < 12 && s.nodes[at]!.stock.pack > 0) {
+      orderOpen(s, t.id, 'node');
+      return;
+    }
     if (!late(s) || s.nodes[at]!.tents === 0) orderMove(s, t.id, 'BC');
     return;
   }
@@ -176,13 +200,27 @@ function withdraw(s: XState, t: XTeam): void {
   const i = ROUTE.indexOf(at);
   if (at === 'BC') {
     dropAll(s, t);
+    if (late(s)) return;
+    // まだ山に物が残っていれば、残っている一番上の地点へ取りに行く(ほかの隊が向かっていない所)
+    const left = (k: number) => {
+      const n = ROUTE[k]!;
+      const e = k > 0 ? edgeBetween(s, ROUTE[k - 1]!, n) : undefined;
+      return s.nodes[n]!.tents > 0 || Object.values(s.nodes[n]!.stock).some((v) => v > 0) || (!!e && s.edges[e.id]!.kits > 0);
+    };
+    for (let k = ROUTE.length - 1; k > 0; k--) {
+      if (!left(k)) continue;
+      if (s.teams.some((o) => o !== t && o.order?.kind === 'move' && o.order.to === ROUTE[k])) continue;
+      if (meals(s, t, t.members.length * 2)) return;
+      orderMove(s, t.id, ROUTE[k]!);
+      return;
+    }
     return;
   }
   if (s.nodes[at]!.tents > 0 && free(s, t) >= X_ITEM_KG.tent) {
     orderStrike(s, t.id);
     return;
   }
-  for (const k of ['tent', 'wall', 'rope', 'pack', 'meal'] as XItem[]) take(s, t, k, 99);
+  for (const k of ['tent', 'wall', 'rope', 'level', 'oxy', 'pack', 'meal'] as XItem[]) take(s, t, k, 99);
   const below = i > 0 ? ROUTE[i - 1]! : 'BC';
   const e = edgeBetween(s, at, below);
   if (e && s.edges[e.id]!.kits > 0 && free(s, t) >= X_ITEM_KG[EDGE_KIT[e.kind]]) orderCollect(s, t.id, below);
@@ -224,7 +262,6 @@ export function playX(seed: number, bot: XBot, trace = false): XBotResult {
     const ms = [...s.members].sort((a, b) => b.stats.climb + b.stats.wall - (a.stats.climb + a.stats.wall));
     newTeam(s, 't1', ms.slice(4).map((m) => m.id));
     const t1 = s.teams[0]!;
-    take(s, t1, 'meal', 12);
     take(s, t1, 'rope', 3);
   }
   let phase: 'up' | 'down' = 'up';
@@ -232,25 +269,48 @@ export function playX(seed: number, bot: XBot, trace = false): XBotResult {
     tickX(s);
     ticks++;
     const g = xLedgerGap(s);
-    if (g.food || g.tent || g.rope || g.wall) ledgerOk = false;
+    if (Object.values(g).some((v) => v !== 0)) {
+      if (ledgerOk && trace) console.log(`d${Math.floor(s.min / 1440) + 1}: 帳簿のずれ ${JSON.stringify(g)}`);
+      ledgerOk = false;
+    }
     const neg = negatives(s);
     if (neg) {
       if (ledgerOk && trace) console.log(`d${Math.floor(s.min / 1440) + 1} ${s.min % 1440}: 負の数 ${neg}`);
       ledgerOk = false;
     }
     if (bot === 'idle' || s.phase !== 'run') continue;
+    // 夕方の「引き上げたい」: 工作・探査は撤退、移動・回収は強行
+    for (const id of [...(s.asks ?? [])]) {
+      const t = s.teams.find((x) => x.id === id)!;
+      answerDusk(s, id, t.order?.kind === 'move' || t.order?.kind === 'collect' ? 'push' : 'retreat');
+    }
     const hm = s.min % 1440;
     if (trace && hm === 17 * 60) {
       const es = ROUTE.slice(0, -1).map((n, k) => { const e = s.edges[edgeBetween(s, n, ROUTE[k + 1]!)!.id]!; return e.know.charAt(0) + Math.round(e.prog * 100); }).join(' ');
       const ts = s.teams.map((t) => `${t.id}@${t.at ?? t.pos?.edge + ':' + t.pos?.t.toFixed(2)} hp${Math.round(Math.min(...t.members.map((id) => s.members.find((m) => m.id === id)!.hp)))} kg${teamKg(t)}/${teamCap(s, t)} ${t.doing} L${JSON.stringify(t.load)}`).join(' | ');
       console.log(`d${Math.floor(s.min / 1440) + 1} ${s.weather[Math.floor(s.min / 1440)]} [${es}] tents ${CAMPS.map((c) => s.nodes[c]!.tents)} BC${JSON.stringify(s.nodes.BC!.stock)} :: ${ts}`);
     }
-    if (hm < 6 * 60 || hm >= 17 * 60) continue;
+    if (hm < 6 * 60 || hm >= 16 * 60) continue;
     if (s.members.some((m) => m.summit)) mem.summitDone = true;
     const daysLeft = s.mountain.days - Math.floor(s.min / 1440);
     if (phase === 'up' && (mem.summitDone || daysLeft <= 9)) phase = 'down';
     for (const t of [...s.teams]) {
+      // 道の途中で止まった隊(朝のビバーク明けなど)は、下の地点へ戻す
+      if (t.pos && !t.order && !t.busy && !(t.eating ?? 0)) {
+        orderMove(s, t.id, t.pos.from);
+        continue;
+      }
       if (!idle(t)) continue;
+      // テントのある地点で待つ隊のために、携帯食料が少なければパックを開けておく
+      if (t.at && (t.at === 'BC' || s.nodes[t.at]!.tents > 0) && s.nodes[t.at]!.stock.meal < s.members.length && s.nodes[t.at]!.stock.pack > 0) {
+        orderOpen(s, t.id, 'node');
+        continue;
+      }
+      // 自分の荷に携帯食料がなく、腹が減っていればパックを開ける
+      if (t.load.meal < t.members.length && t.load.pack > 0 && t.members.some((id) => s.members.find((m) => m.id === id)!.full < 60)) {
+        orderOpen(s, t.id, 'load');
+        continue;
+      }
       if (phase === 'down') withdraw(s, t);
       else if (t.id === 't1') lead(s, t, mem);
       else carrier(s, t);

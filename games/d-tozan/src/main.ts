@@ -6,6 +6,16 @@ import {
   EDGE_KIT,
   EDGE_NAME,
   X_ITEMS,
+  X_BUY_ITEMS,
+  X_MONTHS,
+  X_MONTH_NOTE,
+  TENT_CAP,
+  KIT_M,
+  MEALS_PER_PACK,
+  budgetX,
+  darkAt,
+  orderOpen,
+  setMonthX,
   X_ITEM_KG,
   X_ITEM_NAME,
   X_ITEM_PRICE,
@@ -67,13 +77,14 @@ import { loadJson, saveJson } from '@hyoro/platform';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const svg = document.getElementById('map') as unknown as SVGSVGElement;
 const esc = (v: unknown) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const SAVE = 'climb3:save';
+const SAVE = 'climb3a2:save';
+const yen = (n: number) => `${n.toLocaleString('ja-JP')}円`;
 
 function pickSeed(): number {
   const q = Number(new URLSearchParams(location.search).get('seed'));
   return Number.isInteger(q) && q > 0 ? q : 1 + Math.floor(Math.random() * 99999);
 }
-const isState = (v: unknown): v is XState => typeof v === 'object' && v !== null && (v as XState).phase === 'run' && Array.isArray((v as XState).teams) && typeof (v as XState).rules?.sponsorBase === 'number';
+const isState = (v: unknown): v is XState => typeof v === 'object' && v !== null && (v as XState).phase === 'run' && Array.isArray((v as XState).teams) && typeof (v as XState).rules?.fundPer === 'number';
 
 let s: XState = createExpedition(pickSeed());
 let buy: XStock = suggestBuyX(s);
@@ -91,17 +102,23 @@ const STATS: XStat[] = ['climb', 'wall', 'scout', 'carry', 'lead'];
 function showPlan(): void {
   const cost = planCostX(buy);
   const kg = Math.round(stockKg(buy));
+  const bg = budgetX(s);
+  const step = (k: XItem) => (k === 'pack' || k === 'rope' ? 5 : 1);
   $('sheet-box').innerHTML = `
     <h1>${esc(s.mountain.name)}(${node(s, 'S').alt}m)へ</h1>
-    <p>隊員8人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します。山に残したテント・道具・物資はゴミになり、<b>来年の協賛金が減ります</b>(評価も下がる)。</p>
-    <p class="k">進め方: 隊を分ける → 探査で道を見つける → 道を確定する → 道具を使って工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
+    <p>隊員${s.members.length}人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します(撤収は全隊がBCにいるときだけ)。山に残したテント・道具・物資はゴミになり、<b>来年の協賛金が減ります</b>(評価も下がる)。</p>
+    <p class="k">進め方: 食料パックを開けて携帯食料を作る → 隊を分ける → 探査で道を見つける → 道を確定する → 道具で工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
     ${saved ? `<p><button id="resume" class="primary" type="button">続きから(${dayOf(saved.min)}日目)</button></p>` : ''}
+    <h3>時期</h3>
+    <p><select id="month" aria-label="登る月">${X_MONTHS.map((m) => `<option value="${m}" ${m === s.month ? 'selected' : ''}>${m}月</option>`).join('')}</select> <span class="k">${esc(X_MONTH_NOTE[s.month] ?? '')}</span></p>
     <h3>隊員</h3>
     <div class="roster">${s.members.map((m) => `<div><b>${esc(m.name)}</b><br>${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</div>`).join('')}</div>
-    <h3>買い物(お金 ${s.money})</h3>
-    <div class="buy">${X_ITEMS.map((k) => `<span>${X_ITEM_NAME[k]}<span class="k"> ${X_ITEM_KG[k]}kg・${X_ITEM_PRICE[k]}${k === 'pack' ? '・6食分' : ''}</span></span><button class="small" data-b="${k}" data-d="-${k === 'pack' ? 5 : 1}" type="button">−</button><span class="n">${buy[k]}</span><button class="small" data-b="${k}" data-d="${k === 'pack' ? 5 : 1}" type="button">+</button>`).join('')}</div>
-    <p>合計 <b class="${cost > s.money ? 'warn' : ''}">${cost}</b> / ${s.money}・重さ ${kg}kg <button id="sug" class="small quiet" type="button">おすすめに戻す</button></p>
-    <p class="k">食料は1人1日3食(パック1つで6食)。8人なら1日に4パック。工作には固定ロープ(雪・氷・岩)と登壁具(壁)を使います。</p>
+    <h3>予算</h3>
+    <p class="k">収入: 隊員積立金 ${yen(bg.fund)} + 協賛金 ${yen(bg.sponsor)} / 支出: 登山料 ${yen(bg.fee)} + 渡航費 ${yen(bg.travel)} → 物資に使えるお金 <b>${yen(bg.total)}</b></p>
+    <h3>買い物</h3>
+    <div class="buy">${X_BUY_ITEMS.map((k) => `<span>${X_ITEM_NAME[k]}<span class="k"> ${X_ITEM_KG[k]}kg・${yen(X_ITEM_PRICE[k])}${k === 'pack' ? `・${MEALS_PER_PACK}食分` : k === 'rope' || k === 'wall' ? `・${KIT_M}m分` : ''}</span></span><button class="small" data-b="${k}" data-d="-${step(k)}" type="button">−</button><span class="n">${buy[k]}</span><button class="small" data-b="${k}" data-d="${step(k)}" type="button">+</button>`).join('')}</div>
+    <p>合計 <b class="${cost > s.money ? 'warn' : ''}">${yen(cost)}</b> / ${yen(s.money)}・重さ ${kg}kg <button id="sug" class="small quiet" type="button">自動設定</button></p>
+    <p class="k">食事は1日2回(5時台と18時台)。携帯食料を持っている隊だけが、その場で食べます(テントで待機中ならキャンプの携帯食料から)。携帯食料は食料パックを開けて作り、パック1つで${MEALS_PER_PACK}個。テントは1張${TENT_CAP}人。工作は、岩壁・雪壁などの壁は登壁セット、それ以外は登攀セットを使い、1セットで${KIT_M}m進みます。整地セット・酸素ボンベは、この試作ではまだ使えません(運ぶだけ)。</p>
     <p><button id="go" class="primary" type="button" ${cost > s.money ? 'disabled' : ''}>BCへ出発</button></p>`;
   $('sheet').hidden = false;
   document.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((b) =>
@@ -113,6 +130,10 @@ function showPlan(): void {
   );
   $('sug').addEventListener('click', () => {
     buy = suggestBuyX(s);
+    showPlan();
+  });
+  $<HTMLSelectElement>('month').addEventListener('change', (ev) => {
+    setMonthX(s, Number((ev.target as HTMLSelectElement).value));
     showPlan();
   });
   $('go').addEventListener('click', () => {
@@ -140,12 +161,12 @@ function showResult(): void {
     <h1>${r.summit ? '登頂成功' : '登頂ならず'}</h1>
     <p class="big">${r.days}日・ゴミ ${r.garbageKg}kg</p>
     <p>${r.summit ? `頂上に立った隊員: ${esc(r.summiters.join('・'))}` : '頂上には届かなかった。'}${r.gone.length ? `<br><span class="warn">BCに戻れず隊を去った隊員: ${esc(r.gone.join('・'))}</span>` : ''}</p>
-    <p>来年の協賛金: <b class="${r.sponsorCut ? 'warn' : ''}">${r.sponsorNext}</b> / ${s.rules.sponsorBase}${r.sponsorCut ? `(ゴミで −${r.sponsorCut})` : '(山をきれいに残した)'}</p>
+    <p>来年の協賛金: <b class="${r.sponsorCut ? 'warn' : ''}">${yen(r.sponsorNext)}</b> / ${yen(s.rules.sponsor)}${r.sponsorCut ? `(ゴミで −${yen(r.sponsorCut)})` : '(山をきれいに残した)'}</p>
     <h3>評価に入る項目</h3>
     <ul class="journal"><li><b>ゴミ</b>${r.garbageKg}kg</li><li><b>余剰</b>持ち帰った使い残し ${r.surplusKg}kg(お金は取られないが、買いすぎは評価が下がる)</li></ul>
     <h3>作戦日誌</h3>
     <ul class="journal">${r.journal.map((j) => `<li><b>${j.day}日目</b>${esc(j.text)}</li>`).join('')}</ul>
-    <p class="k">v3a の試作です。評価(ランク)・隊員の成長・年の持ち越し(協賛金が効くのはここから)・事故・無線の返事は、これから入れます。</p>
+    <p class="k">v3a の試作です(手本の仕様に合わせて作り直し中: 段階1)。地図の作り(分岐・再探査・地形)、能力8種と体力・持久力、評価(ランク)・隊員の成長・年の持ち越し・事故は、これから入れます。</p>
     <p><button id="again" class="primary" type="button">新しい遠征</button></p>`;
   $('sheet').hidden = false;
   $('again').addEventListener('click', () => {
@@ -165,10 +186,10 @@ function setRunning(v: boolean): void {
 }
 function step(): void {
   if (!running || s.phase !== 'run') return;
-  // 夜(20:00〜5:00)は動く隊がいないので一気に飛ばす
+  // 暗くなってから朝5時までは、強行している隊がいなければ一気に飛ばす(手本で早送りだったかは未確認)
   let n = speed;
   const hm = s.min % 1440;
-  if ((hm >= 20 * 60 || hm < 5 * 60) && !s.teams.some((t) => t.night === 'push')) n = 200;
+  if ((hm >= darkAt(s) + 60 || hm < 5 * 60) && !s.teams.some((t) => t.night === 'push')) n = 200;
   for (let i = 0; i < n; i++) {
     tickX(s);
     const stop = s.log.slice(lastLog).some((l) => l.stop);
@@ -199,23 +220,24 @@ function showDusk(): void {
     render();
     return;
   }
-  const choices: XDuskChoice[] = ['back', 'halt', 'push'];
+  const choices: XDuskChoice[] = ['retreat', 'push'];
   const help: Record<XDuskChoice, string> = {
-    back: '今いる道を戻る。工作・探査・回収は切り上げる',
-    halt: '道の途中で夜を越す(テントなしで寒く、疲れる)。明日の朝に続ける',
-    push: '夜も動き続ける。速さは半分で、ひどく疲れる',
+    retreat: '今の行動をやめて帰還先へ戻る。暗くなるまでに着かなければ、道の途中でビバーク',
+    push: '今の行動を続ける。暗くなっても進むが、遅く、ひどく疲れる',
   };
-  $('sheet-box').innerHTML = `<h1>日が傾いてきた</h1>
-    <p>17時。暗くなる前に、道の途中にいる隊をどうするか決める。答えないと、工作は切り上げ、探査・回収は半分を過ぎていれば進む。</p>
+  $('sheet-box').innerHTML = `<h1>引き上げたいと言っている</h1>
+    <p>行動中の隊から「今日はもう遅いので、引き上げたい」と連絡が来た。答えないと、今の行動を続け、暗くなったら(${clock(darkAt(s))})その場でビバークする。</p>
     ${asks
       .map((id) => {
         const t = team(s, id)!;
         const low = Math.min(...teamMembers(s, t).map((m) => Math.round(m.hp)));
-        return `<h3>${esc(teamName(t))} <span class="k">${esc(where(t))}・${esc(t.doing)}・いちばん疲れた人の体力 ${low}・食料 ${t.load.pack}箱 ${t.load.meal}食</span></h3>
+        const hungry = Math.min(...teamMembers(s, t).map((m) => Math.round(m.full)));
+        return `<h3>${esc(teamName(t))} <span class="k">${esc(where(t))}・${esc(t.doing)}・いちばん疲れた人の体力 ${low}・満腹度 ${hungry}・携帯食料 ${t.load.meal}個</span></h3>
         <p>${choices.map((c) => `<button class="small" data-dusk="${id}:${c}" type="button" title="${help[c]}">${X_DUSK_NAME[c]}</button>`).join(' ')}</p>`;
       })
       .join('')}
-    <p class="k">${choices.map((c) => `<b>${X_DUSK_NAME[c]}</b>: ${help[c]}`).join('<br>')}</p>`;
+    <p class="k">${choices.map((c) => `<b>${X_DUSK_NAME[c]}</b>: ${help[c]}`).join('<br>')}</p>
+    <p><button id="dusk-later" class="small quiet" type="button">あとで答える</button></p>`;
   $('sheet').hidden = false;
   for (const b of $('sheet-box').querySelectorAll<HTMLButtonElement>('[data-dusk]'))
     b.addEventListener('click', () => {
@@ -223,6 +245,10 @@ function showDusk(): void {
       answerDusk(s, id, c);
       showDusk();
     });
+  $('dusk-later').addEventListener('click', () => {
+    $('sheet').hidden = true;
+    render();
+  });
 }
 
 // ---------------- 地図 ----------------
@@ -400,13 +426,15 @@ function teamPanel(t: XTeam): string {
     <p class="k">${esc(where(t))}・<b>${esc(t.doing)}</b></p>
     ${ms
       .map(
-        (m) => `<div class="mem"><span>${m.id === t.leader ? '★' : idle ? `<input type="checkbox" data-split="${m.id}" ${split.has(m.id) ? 'checked' : ''} aria-label="${esc(m.name)}を選ぶ">` : ''}</span><span>${esc(m.name)}${m.summit ? ' 🏔' : ''}</span>${hpBar(m.hp)}<span class="st">${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</span></div>`,
+        (m) => `<div class="mem"><span>${m.id === t.leader ? '★' : idle ? `<input type="checkbox" data-split="${m.id}" ${split.has(m.id) ? 'checked' : ''} aria-label="${esc(m.name)}を選ぶ">` : ''}</span><span>${esc(m.name)}${m.summit ? ' 🏔' : ''}</span>${hpBar(m.hp)}<span class="st">満腹${Math.round(m.full)} ${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</span></div>`,
       )
       .join('')}
     <h3>荷物 <span class="kg ${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</span></h3>
     <p class="k">${X_ITEMS.filter((k) => t.load[k] > 0).map((k) => `${X_ITEM_NAME[k]}${t.load[k]}`).join('・') || 'なし'}</p>
+    ${(s.asks ?? []).includes(t.id) ? `<p class="warn">「今日はもう遅いので、引き上げたい」 ${(['retreat', 'push'] as XDuskChoice[]).map((c) => `<button class="small" data-ans="${c}" type="button">${X_DUSK_NAME[c]}</button>`).join(' ')}</p>` : ''}
+    ${(t.eating ?? 0) > 0 ? `<p class="k">食事中(あと${(t.eating ?? 0) * 10}分)</p>` : ''}
     <h3>命令</h3>
-    ${tied ? `<p class="k warn">テントの${t.order?.kind === 'pitch' ? '設営' : '撤去'}中で手が離せない(あと${t.busy * 10}分)</p>` : !idle && t.order ? `<p class="k">命令を実行中。別の命令は「止める」か「移動…」で</p>` : ''}
+    ${tied ? `<p class="k warn">${t.order?.kind === 'open' ? '食料パックを開けている' : `テントの${t.order?.kind === 'pitch' ? '設営' : '撤去'}中`}で手が離せない(あと${t.busy * 10}分)</p>` : !idle && t.order ? `<p class="k">命令を実行中。別の命令は「止める」か「移動…」で</p>` : ''}
     <div class="orders">
       ${btn('scout', '探査…', idle)}
       ${btn('work', '工作…', idle || (t.pos !== null && t.order === null))}
@@ -417,6 +445,8 @@ function teamPanel(t: XTeam): string {
       ${btn('attack', 'アタック', idle && summitRouteReady(s))}
       ${btn('home', '帰還先にする', idle && t.at !== t.home && (!!ns && (ns.tents > 0 || node(s, t.at!).base === true)))}
       ${btn('stop', '止める', t.order !== null && !tied)}
+      ${btn('open-load', '荷のパックを開ける', idle && t.load.pack > 0)}
+      ${btn('open-node', 'ここのパックを開ける', idle && (ns?.stock.pack ?? 0) > 0)}
     </div>
     ${
       idle && ns
@@ -450,7 +480,7 @@ function nodePanel(nid: string): string {
     <h2>${esc(n.base ? 'ベースキャンプ' : n.name)}</h2>
     <p class="k">${esc(n.terr)}・${n.alt}m・気温 ${tempAt(s, n.alt)}℃・BCから+${n.alt - node(s, 'BC').alt}m</p>
     <div class="gauge" title="分かっている地点の高さ">${alts.map((m) => `<span class="${m.id === nid ? 'here' : ''}" style="height:${Math.round(((m.alt - 4000) / 3000) * 100)}%" title="${esc(m.name)} ${m.alt}m"></span>`).join('')}</div>
-    <p>テント ${n.base ? '大テント(何人でも)' : `${ns.tents} / ${n.campMax}張${ns.tents ? `(${ns.tents * 2}人まで泊まれる)` : n.campMax ? '(まだ張っていない。テントの外で寝ると疲れる)' : '(張れる場所がない)'}`}</p>
+    <p>テント ${n.base ? `${ns.tents}張(${ns.tents * TENT_CAP}人まで泊まれる。撤去して持って行ける)` : `${ns.tents} / ${n.campMax}張${ns.tents ? `(${ns.tents * TENT_CAP}人まで泊まれる)` : n.campMax ? '(まだ張っていない。テントの外で寝ると疲れる)' : '(張れる場所がない)'}`}</p>
     <p class="k">置いてある物: ${X_ITEMS.filter((k) => ns.stock[k] > 0).map((k) => `${X_ITEM_NAME[k]}${ns.stock[k]}`).join('・') || 'なし'}</p>
     ${here.length ? `<p class="k">いる隊: ${here.map(teamName).join('・')}</p>` : ''}
     <h3>道</h3>
@@ -502,6 +532,9 @@ $('side').addEventListener('click', (ev) => {
     }
     const r = transfer(s, t.id, k, d);
     if (!r.ok) alertHint(r.error!);
+  } else if (b.dataset.ans) {
+    const r = answerDusk(s, sel.id, b.dataset.ans as XDuskChoice);
+    if (!r.ok) alertHint(r.error!);
   } else if (b.dataset.merge) {
     const t = team(s, sel.id)!;
     for (const id of [...t.members]) moveMember(s, id, b.dataset.merge);
@@ -530,6 +563,8 @@ function order(o: string): void {
   else if (o === 'strike') r = orderStrike(s, t.id);
   else if (o === 'attack') r = orderAttack(s, t.id);
   else if (o === 'stop') orderStop(s, t.id);
+  else if (o === 'open-load') r = orderOpen(s, t.id, 'load');
+  else if (o === 'open-node') r = orderOpen(s, t.id, 'node');
   else if (o === 'home') setHome(s, t.id);
   else if (o === 'split') {
     const res = newTeam(s, t.id, [...split]);
@@ -589,14 +624,24 @@ $('btn-end').addEventListener('click', () => {
   setRunning(false);
   const out = s.teams.filter((t) => t.at !== 'BC');
   const gk = garbageKg(s);
+  if (out.length) {
+    $('sheet-box').innerHTML = `<h1>まだ撤収できない</h1>
+      <p class="warn">撤収は、すべての隊がBCに戻ってからです。まだ戻っていない隊: ${out.map(teamName).join('・')}</p>
+      <p>山に残っているゴミ: <b>${gk}kg</b>(このまま撤収すると来年の協賛金 −${yen(sponsorCutX(s, gk))})</p>
+      <p><button id="no" type="button">閉じる</button></p>`;
+    $('sheet').hidden = false;
+    $('no').addEventListener('click', () => ($('sheet').hidden = true));
+    return;
+  }
   $('sheet-box').innerHTML = `<h1>撤収しますか?</h1>
-    <p>${out.length ? `<span class="warn">まだBCに戻っていない隊があります(${out.map(teamName).join('・')})。撤収すると、その隊員は隊を去ります。</span>` : '全員がBCにいます。'}</p>
-    <p>山に残っているゴミ: <b>${gk}kg</b>(来年の協賛金 −${sponsorCutX(s, gk)})</p>
+    <p>全員がBCにいます。</p>
+    <p>山に残っているゴミ: <b>${gk}kg</b>(来年の協賛金 −${yen(sponsorCutX(s, gk))})</p>
     <p><button id="yes" class="primary" type="button">撤収する</button> <button id="no" type="button">やめる</button></p>`;
   $('sheet').hidden = false;
   $('no').addEventListener('click', () => ($('sheet').hidden = true));
   $('yes').addEventListener('click', () => {
-    finishX(s, true);
+    const r = finishX(s);
+    if (!r.ok) return alertHint(r.error!);
     showResult();
     render();
   });

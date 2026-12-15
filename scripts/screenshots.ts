@@ -223,6 +223,19 @@ async function main(): Promise<void> {
       const name = (n: string) => `d3-${n}-${device}`;
       await shoot(p, name('1-plan'), errors);
       await p.click('#go');
+      // 時間を流して、止まるまで待つ。夕方の問いかけが出たら撤退させる
+      const runUntilStop = async () => {
+        await p.click('#btn-run');
+        for (let i = 0; i < 120; i++) {
+          await p.waitForTimeout(250);
+          if (await p.isVisible('#sheet:not([hidden]) [data-dusk]')) {
+            await p.click('#sheet [data-dusk$=":retreat"]');
+            if (await p.isVisible('#sheet:not([hidden])')) await p.click('#dusk-later');
+          }
+          if (!(await p.textContent('#btn-run'))!.includes('止める')) break;
+        }
+      };
+      await p.click('button[data-o=open-node]');
       for (let i = 0; i < 3; i++) await p.click('input[data-split]:not(:checked)');
       await p.click('button[data-o=split]');
       await p.click('button[data-selt=t1]');
@@ -231,14 +244,26 @@ async function main(): Promise<void> {
       await shoot(p, name('2-target'), errors);
       await p.click('circle.hit[data-n=n1]');
       await p.click('#sp16');
-      await p.click('#btn-run');
-      for (let i = 0; i < 80 && (await p.textContent('#btn-run'))!.includes('止める'); i++) await p.waitForTimeout(250);
+      for (let k = 0; k < 4 && !(await p.isVisible('text=まで探査した')); k++) await runUntilStop();
       await shoot(p, name('3-report'), errors);
       await p.click('circle.hit[data-n=n1]');
       await shoot(p, name('4-node'), errors);
+      // 全隊が BC にいないと撤収できない。まず断られるのを確かめ、1隊を BC へ戻してから撤収する
+      await p.click('#btn-end');
+      await shoot(p, name('5-end-refused'), errors);
+      if (!(await p.isVisible('text=まだ撤収できない'))) errors.push(`d3/${device}: 外に隊がいるのに撤収を断らなかった`);
+      await p.click('#no');
+      await p.click('button[data-selt=t1]');
+      await p.click('button[data-o=move]');
+      await p.click('circle.hit[data-n=BC]');
+      for (let k = 0; k < 8; k++) {
+        const out = await p.evaluate(() => document.querySelector('#side')?.textContent ?? '');
+        if (out.includes('ベースキャンプへ移動') || out.includes('の途中')) await runUntilStop();
+        else break;
+      }
       await p.click('#btn-end');
       await shoot(p, name('5-end-confirm'), errors);
-      await p.click('#yes');
+      if (await p.isVisible('#sheet #yes')) await p.click('#yes');
       if (!(await p.isVisible('#sheet:not([hidden]) #again'))) errors.push(`d3/${device}: 結果が出なかった`);
       await shoot(p, name('6-result'), errors);
       await ctx.close();
