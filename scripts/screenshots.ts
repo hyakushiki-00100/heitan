@@ -235,9 +235,10 @@ async function main(): Promise<void> {
           if (!(await p.textContent('#btn-run'))!.includes('止める')) break;
         }
       };
-      await p.click('button[data-o=open-node]');
       for (let i = 0; i < 3; i++) await p.click('input[data-split]:not(:checked)');
       await p.click('button[data-o=split]');
+      // 分けた隊(2隊)に BC の食料パックを開けさせる(開けている間は手が離せない)
+      await p.click('button[data-o=open-node]');
       await p.click('button[data-selt=t1]');
       await p.click('button[data-x=rope][data-d="5"]');
       await p.click('button[data-o=scout]');
