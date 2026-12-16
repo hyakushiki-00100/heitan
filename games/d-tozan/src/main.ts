@@ -46,6 +46,9 @@ import {
   orderAttack,
   orderCollect,
   orderCarry,
+  teamSpeed,
+  teamWall,
+  teamScout,
   X_CARRY_ITEMS,
   orderMove,
   orderPitch,
@@ -529,6 +532,8 @@ function teamPanel(t: XTeam): string {
         (m) => `<div class="mem"><span>${m.id === t.leader ? '★' : ''}</span><span>${esc(m.name)}${m.summit ? ' 🏔' : ''}</span>${hpBar(m.hp)}<span class="st">満腹${Math.round(m.full)} ${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</span></div>`,
       )
       .join('')}
+    <h3>隊の能力</h3>
+    <p class="k">速度 <b class="${teamSpeed(s, t) < 2000 ? 'warn' : ''}">${teamSpeed(s, t)}</b>・登壁 ${teamWall(s, t)}・探査 ${teamScout(s, t)}・運搬 ${cap}kg・総荷重量 ${kg}kg${teamSpeed(s, t) < 2000 ? '(速度が2000を切っている。荷が重い)' : ''}</p>
     <h3>荷物 <span class="kg ${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</span></h3>
     <p class="k">${X_ITEMS.filter((k) => t.load[k] > 0).map((k) => `${X_ITEM_NAME[k]}${t.load[k]}`).join('・') || 'なし'}</p>
     ${askButtons(t) ? `<div class="warn">${askButtons(t)}</div>` : ''}

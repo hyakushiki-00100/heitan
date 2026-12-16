@@ -18,6 +18,8 @@ import {
   edgeRouteM,
   answerFood,
   orderCarry,
+  teamSpeed,
+  teamWall,
   answerScout,
   orderStrike,
   planCostX,
@@ -27,6 +29,7 @@ import {
   suggestBuyX,
   tickX,
   transfer,
+  teamCap,
   xLedgerGap,
 } from '../src/expedition';
 
@@ -274,5 +277,17 @@ describe('D 登山 v3a', () => {
     expect(s.nodes.BC!.stock.pack).toBe(packs - 3);
     expect(s.nodes.n1!.stock.pack).toBe(0); // 着いても置かない
     expect(xLedgerGap(s)).toEqual({ food: 0, tent: 0, rope: 0, wall: 0, level: 0, oxy: 0 });
+  });
+
+  it('隊の能力: 登壁はいちばん高い1人、速度は荷が重いほど下がる', () => {
+    const s = createExpedition(9);
+    startExpedition(s, suggestBuyX(s));
+    const t = s.teams[0]!;
+    expect(teamWall(s, t)).toBe(Math.max(...s.members.map((m) => m.stats.wall)));
+    const v0 = teamSpeed(s, t);
+    transfer(s, t.id, 'pack', 10);
+    const v1 = teamSpeed(s, t);
+    expect(v1).toBeLessThan(v0);
+    expect(v1 / v0).toBeCloseTo(1 - (0.5 * 100) / teamCap(s, t), 2);
   });
 });

@@ -430,6 +430,18 @@ const avgStat = (s: XState, t: XTeam, k: XStat): number => {
   return ms.length ? ms.reduce((a, m) => a + m.stats[k], 0) / ms.length : 0;
 };
 
+/** 隊の登壁 = いちばん登壁の高い1人の値(手本: wiki「隊員の合計ではなく、いちばん高い1人で決まる」) */
+export const teamWall = (s: XState, t: XTeam): number => Math.max(0, ...teamMembers(s, t).filter((m) => m.hp > 0).map((m) => m.stats.wall));
+export const teamScout = (s: XState, t: XTeam): number => Math.round(avgStat(s, t, 'scout'));
+/**
+ * 隊の速度(手本: 隊の能力として数字で出る。チュートリアルの目安「2000以下にならないように」)。
+ * 式と大きさは仮: 平らな道を歩く速さを、空荷の標準的な隊で約3000、上限まで積むと半分になるように合わせた
+ */
+export function teamSpeed(s: XState, t: XTeam): number {
+  const hurt = down(s, t) ? 0.4 : teamMembers(s, t).some((m) => m.hp < 25) ? 0.65 : 1;
+  return Math.round(3000 * (0.7 + avgStat(s, t, 'climb') / 200) * hurt * loadFactor(s, t));
+}
+
 /** 荷の重さによる速さ(上限を超えると 0) */
 export function loadFactor(s: XState, t: XTeam): number {
   const cap = teamCap(s, t);
@@ -447,7 +459,7 @@ export function edgeHours(s: XState, t: XTeam, e: XEdge, from: string, mode: 'wa
   const es = s.edges[e.id]!;
   const raw = mode === 'scout' ? Math.max(KIND_RAW[e.kind], 0.45) * (0.85 + avgStat(s, t, 'scout') / 300) : KIND_RAW[e.kind];
   const mix = mode === 'worked' ? 1 : es.prog + (1 - es.prog) / raw;
-  const stat = e.kind === 'wall' ? avgStat(s, t, 'wall') : avgStat(s, t, 'climb');
+  const stat = e.kind === 'wall' ? teamWall(s, t) : avgStat(s, t, 'climb');
   const teamF = (0.7 + stat / 200) * (down(s, t) ? 0.4 : teamMembers(s, t).some((m) => m.hp < 25) ? 0.65 : 1);
   const lf = loadFactor(s, t);
   const wx = WX_MOVE[weatherToday(s)];
