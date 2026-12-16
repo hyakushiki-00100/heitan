@@ -211,7 +211,7 @@ export function setBuy(p: Plan, item: Item, n: number): R {
 /**
  * 予想作戦可能日数(P5): 買った食料で、連れて行く全員が1日2食食べて何日もつか。
  * 手本でこの数がどう決まるかはわからない(「人数 × 日数 × 2食」と食料が一致した例がある。S7)。
- * 食料から逆に数える読み方は仮
+ * 食料から逆に数える読み方は仮(ユーザーも不明。2026-12-16。d-model-spec §4 問い17)
  */
 export function expectedDays(p: Plan): number {
   const n = p.party.length;
