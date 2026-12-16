@@ -165,7 +165,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       a.kind === 'morning'
         ? `朝になりました。${s.windDay.length ? '' : '(天気予報は 1f で作る)'}`
         : a.kind === 'dusk'
-          ? `${t ? teamName(t) : ''}「今日はもう遅いので撤退したい」`
+          ? `${t ? teamName(t) : ''}「撤退したい」`
+          : a.kind === 'late'
+          ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
           : `${t ? teamName(t) : ''}「暗くなったのでビバークする」`;
     return `<div class="ask"><p><b>無線</b> ${esc(text)}</p><div class="row">${answersFor(a.kind)
       .map((x) => `<button type="button" data-ans="${i}" data-a="${x}">${ANSWER_TEXT[x]}</button>`)

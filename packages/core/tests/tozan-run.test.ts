@@ -5,13 +5,14 @@ import { type TMountain, linkId, linkM, pointOf, shortest } from '../src/tozan/m
 import { STATS, autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/tozan/plan';
 import {
   DARK,
-  DUSK,
+  LATE_GRACE,
   RULES,
   type RunState,
   answer,
   answersFor,
   canForm,
   clock,
+  retreatAt,
   day,
   isDark,
   leadCap,
@@ -50,7 +51,7 @@ function knowTo(s: RunState, to: string) {
   for (const l of shortest(m, 'BCS', to)!) s.known.push(linkId(l));
 }
 /** 朝の連絡に「始める」と答え、ほかの連絡は強行で答えながら進める */
-function play(s: RunState, ticks: number, onAsk: (k: string) => 'retreat' | 'push' | 'bivouac' | 'force' = (k) => (k === 'dusk' ? 'push' : 'bivouac')) {
+function play(s: RunState, ticks: number, onAsk: (k: string) => 'retreat' | 'push' | 'bivouac' | 'force' = (k) => (k === 'dusk' || k === 'late' ? 'push' : 'bivouac')) {
   let left = ticks;
   while (left > 0) {
     left -= runUntilStop(s, left);
@@ -355,23 +356,101 @@ describe('1日の流れ', () => {
     expect(JSON.stringify([ww.at, ww.on])).toBe(where);
   });
 
-  it('S25・S28 昼過ぎ(14:00。仮)に、移動中の隊から「撤退したい」。撤退なら帰るキャンプへ、強行ならその日はもう聞かない', () => {
+  it('S25・S28 引き上げの時刻は隊ごとに違う(持久で決まる。仮)', () => {
+    const s = setup();
+    const a = smallTeam(s);
+    const b = smallTeam(s);
+    for (const id of a.members) member(s, id).stats.stamina = 20;
+    for (const id of b.members) member(s, id).stats.stamina = 60;
+    expect(retreatAt(s, a)).toBe(12 * 60 + 40);
+    expect(retreatAt(s, b)).toBe(14 * 60);
+    expect(retreatAt(s, a)).toBeLessThan(retreatAt(s, b));
+  });
+
+  /** 2人の隊を作り、引き上げの時刻を 13:00 にそろえる */
+  function lateTeam(s: RunState) {
+    const t = smallTeam(s);
+    for (const id of t.members) member(s, id).stats.stamina = 30;
+    expect(retreatAt(s, t)).toBe(13 * 60);
+    return t;
+  }
+
+  it('S25 引き上げの時刻より前に目的地に着いたときは、何も言わない', () => {
+    const s = setup();
+    answer(s, 0, 'go');
+    knowTo(s, 'JS1');
+    const t = lateTeam(s);
+    orderMove(s, t.id, 'JS1');
+    while (team(s, t.id)!.order) expect(tick(s)).toBe(true);
+    expect(team(s, t.id)!.at).toBe('JS1');
+    expect(tod(s.min)).toBeLessThan(13 * 60);
+    expect(s.asks).toEqual([]);
+  });
+
+  it('S25 引き上げの時刻を過ぎて目的地に着くと「撤退したい」。撤退なら帰るキャンプへ、強行ならそこで止まり、その日はもう言わない', () => {
     for (const a of ['retreat', 'push'] as const) {
       const s = setup();
       answer(s, 0, 'go');
-      knowTo(s, 'SUM');
-      const t = smallTeam(s);
-      heavy(s, t.id);
-      orderMove(s, t.id, 'SUM');
-      runUntilStop(s, 200);
-      expect(tod(s.min)).toBe(DUSK);
-      expect(s.asks[0]).toEqual({ kind: 'dusk', team: t.id });
+      knowTo(s, 'JS2');
+      const t = lateTeam(s);
+      s.min = 12 * 60 + 50;
+      orderMove(s, t.id, 'JS1');
+      runUntilStop(s, 60);
+      expect(team(s, t.id)!.at).toBe('JS1');
+      expect(tod(s.min)).toBeGreaterThanOrEqual(13 * 60);
+      expect(s.asks).toEqual([{ kind: 'dusk', team: t.id }]);
       expect(answersFor('dusk')).toEqual(['retreat', 'push']);
       answer(s, 0, a);
       const tt = team(s, t.id)!;
       if (a === 'retreat') expect(tt.order!.to).toBe('BCS');
-      else expect(tt.order!.to).toBe('SUM');
+      else {
+        expect(tt.order).toBeNull();
+        // 強行のあとは、新しい命令にも「遅いので…」と言わない
+        expect(orderMove(s, t.id, 'JS2').ok).toBe(true);
+        expect(tt.order!.to).toBe('JS2');
+        expect(s.asks).toEqual([]);
+      }
     }
+  });
+
+  it('S25 引き上げの時刻を過ぎて、待機中の隊に新しく行かせると「今日はもう遅いので…」。強行させれば行く', () => {
+    for (const a of ['retreat', 'push'] as const) {
+      const s = setup();
+      answer(s, 0, 'go');
+      knowTo(s, 'JS1');
+      const t = lateTeam(s);
+      s.min = 13 * 60 + 30;
+      expect(orderMove(s, t.id, 'JS1').ok).toBe(true);
+      const tt = team(s, t.id)!;
+      expect(tt.order).toBeNull();
+      expect(s.asks).toHaveLength(1);
+      expect(s.asks[0]!.kind).toBe('late');
+      expect(answersFor('late')).toEqual(['retreat', 'push']);
+      answer(s, 0, a);
+      if (a === 'push') expect(tt.order!.to).toBe('JS1');
+      else expect(tt.order).toBeNull(); // BC(帰るキャンプ)にいるので、そのまま休む
+      // 帰る命令は聞き返さない
+      const u = lateTeam(s);
+      u.at = 'JS1';
+      expect(orderBC(s, u.id).ok).toBe(true);
+      expect(u.order!.to).toBe('BCS');
+      expect(s.asks).toEqual([]);
+    }
+  });
+
+  it(`S25 引き上げの時刻を過ぎてもまだ移動中なら、しばらく(${LATE_GRACE}分。仮)して「撤退したい」。1日1回`, () => {
+    const s = setup();
+    answer(s, 0, 'go');
+    knowTo(s, 'SUM');
+    const t = lateTeam(s);
+    heavy(s, t.id);
+    orderMove(s, t.id, 'SUM');
+    runUntilStop(s, 200);
+    expect(tod(s.min)).toBe(13 * 60 + LATE_GRACE);
+    expect(s.asks).toEqual([{ kind: 'dusk', team: t.id }]);
+    answer(s, 0, 'push');
+    runUntilStop(s, 20);
+    expect(s.asks.filter((x) => x.kind === 'dusk')).toEqual([]);
   });
 
   it('S26 暗くなるとビバークを報告して止まる。強行すれば夜も動くが遅い', () => {

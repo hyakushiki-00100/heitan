@@ -13,8 +13,18 @@ export const WAKE = 5 * 60;
 /** 食事の始まり(S24。手本どおり 5:00〜6:00 と 18:00〜19:00) */
 export const MEALS = [5 * 60, 18 * 60];
 export const MEAL_MIN = 60;
-/** 隊が「今日はもう遅いので撤退したい」と言ってくる時刻(S25・S28。手本の時刻はわからない。昼過ぎに渋りだす・14時という声から仮) */
-export const DUSK = 14 * 60;
+/**
+ * 引き上げの時刻(S25・S28)。隊ごとに幅がある(ユーザーの記憶 2026-12-16。隊の能力で違うかは推測)。
+ * この時刻を過ぎてから、目的地に着いた・作業を終えた・待機中に新しい作業を命じられたときに「撤退したい」と言う。
+ * 過ぎても LATE_GRACE 分のあいだ移動・作業が終わらないときも言う。
+ * 式は仮: 12:00 + 隊の持久の平均 × 2分(10分単位。12:00〜16:00)。昼過ぎに渋りだす・14時という声に合わせた
+ */
+export function retreatAt(s: RunState, t: Team): number {
+  const avg = t.members.reduce((a, id) => a + member(s, id).stats.stamina, 0) / t.members.length;
+  return Math.max(12 * 60, Math.min(16 * 60, 12 * 60 + Math.round((avg * 2) / 10) * 10));
+}
+/** 引き上げの時刻を過ぎてもまだ移動・作業中のとき、要望が来るまでの時間(分。手本の長さはわからない。仮) */
+export const LATE_GRACE = 120;
 /** 暗くなる時刻(S26。月ごとの値は仮。11月は日が短く、6月は長い) */
 export const DARK: Record<number, number> = { 3: 1110, 4: 1140, 5: 1150, 6: 1170, 7: 1170, 8: 1140, 9: 1110, 10: 1080, 11: 1040, 12: 1040, 1: 1050 };
 const MONTH_DAYS: Record<number, number> = { 1: 31, 2: 28, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31 };
@@ -88,15 +98,19 @@ export interface Team {
   force: boolean;
   /** ビバーク中(S26)。朝まで */
   bivouac: boolean;
-  /** 夕方の要望に「強行してくれ」と答えた日(その日はもう聞かない) */
+  /** 「撤退したい」に「強行してくれ」と答えた日(その日はもう聞かない。仮) */
   pushedDay: number;
+  /** 移動・作業が長引いて「撤退したい」と言った日(その日は二度言わない) */
+  overdueDay: number;
   /** 食事の残り時間(分) */
   eating: number;
 }
-export type AskKind = 'morning' | 'dusk' | 'dark';
+export type AskKind = 'morning' | 'dusk' | 'late' | 'dark';
 export interface Ask {
   kind: AskKind;
   team?: string;
+  /** 'late': 待機中に命じられて保留になっている命令 */
+  order?: Order;
 }
 export interface RunState {
   mountain: TMountain;
@@ -177,6 +191,7 @@ export function startRun(plan: Plan, seed: number): RunState {
     force: false,
     bivouac: false,
     pushedDay: 0,
+    overdueDay: 0,
     eating: 0,
   };
   const s: RunState = {
@@ -252,7 +267,7 @@ export function newTeam(s: RunState, from: string, ids: string[]): R & { team?: 
   const leader = ids.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
   const cap = leadCap(member(s, leader).stats.lead);
   if (ids.length > cap) return NO(`統率が足りない(${member(s, leader).name}が率いられるのは${cap}人まで)`);
-  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, eating: 0 };
+  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0 };
   s.nextTeam++;
   src.members = src.members.filter((id) => !ids.includes(id));
   if (!src.members.includes(src.leader)) src.leader = src.members.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
@@ -387,10 +402,35 @@ export function orderMove(s: RunState, teamId: string, to: string, label: Order[
     if (!p) return NO('分かっている道では行けない');
     t.path = p;
   }
+  // 引き上げの時刻を過ぎて、待機中の隊に新しく行かせる(帰る命令は別): 「今日はもう遅いので…」(S25・S28)
+  if (label === '移動' && !t.order && !t.on && isLate(s, t)) {
+    t.path = [];
+    s.asks.push({ kind: 'late', team: t.id, order: { kind: 'move', to, label } });
+    log(s, `${teamName(t)}: 「今日はもう遅いので…」`);
+    return OK;
+  }
   t.order = { kind: 'move', to, label };
   t.bivouac = false;
   log(s, `${teamName(t)}: ${label}(${pointOf(s.mountain, to).name ?? to}へ)`);
   return OK;
+}
+/** 引き上げの時刻を過ぎていて、その日まだ強行を頼まれていない(夜は暗くなったときの報告で扱う) */
+const isLate = (s: RunState, t: Team): boolean => !isDark(s) && tod(s.min) >= retreatAt(s, t) && t.pushedDay !== day(s.min);
+/** 保留していた移動を、強行で始める */
+function applyMove(s: RunState, t: Team, to: string, label: Order['label']): void {
+  const p = knownPath(s, t.at, to);
+  if (!p) return void log(s, `${teamName(t)}: 行けない`);
+  t.path = p;
+  t.order = { kind: 'move', to, label };
+  t.bivouac = false;
+  log(s, `${teamName(t)}: ${label}(${pointOf(s.mountain, to).name ?? to}へ。強行)`);
+}
+/** 移動・作業が終わったとき(S25): 引き上げの時刻を過ぎていて、帰るキャンプでなければ「撤退したい」 */
+function afterTask(s: RunState, t: Team, label: Order['label']): void {
+  if (label === '移動' && t.at !== t.home && isLate(s, t)) {
+    s.asks.push({ kind: 'dusk', team: t.id });
+    log(s, `${teamName(t)}: 「撤退したい」`);
+  }
 }
 /** 帰還: 帰るキャンプへ(S19・S20) */
 export const orderHome = (s: RunState, teamId: string): R => orderMove(s, teamId, team(s, teamId)?.home ?? s.bc, '帰還');
@@ -424,7 +464,7 @@ export const ANSWER_TEXT: Record<Answer, string> = {
   bivouac: '了解、ビバークしてくれ',
   force: '夜も強行してくれ',
 };
-export const answersFor = (k: AskKind): Answer[] => (k === 'morning' ? ['go', 'allwait'] : k === 'dusk' ? ['retreat', 'push'] : ['bivouac', 'force']);
+export const answersFor = (k: AskKind): Answer[] => (k === 'morning' ? ['go', 'allwait'] : k === 'dusk' || k === 'late' ? ['retreat', 'push'] : ['bivouac', 'force']);
 
 export function answer(s: RunState, i: number, a: Answer): R {
   const ask = s.asks[i];
@@ -437,11 +477,16 @@ export function answer(s: RunState, i: number, a: Answer): R {
     }
     log(s, '全員待機');
   }
-  if (ask.kind === 'dusk' && t) {
+  if ((ask.kind === 'dusk' || ask.kind === 'late') && t) {
     if (a === 'retreat') {
-      const r = orderHome(s, t.id);
-      if (!r.ok) log(s, `${teamName(t)}: 撤退できない(${r.why})`);
-    } else t.pushedDay = day(s.min);
+      if (t.at !== t.home || t.on) {
+        const r = orderHome(s, t.id);
+        if (!r.ok) log(s, `${teamName(t)}: 撤退できない(${r.why})`);
+      } else if (ask.kind === 'late') log(s, `${teamName(t)}: 今日はここで休む`);
+    } else {
+      t.pushedDay = day(s.min);
+      if (ask.kind === 'late' && ask.order) applyMove(s, t, ask.order.to, ask.order.label);
+    }
   }
   if (ask.kind === 'dark' && t) {
     if (a === 'force') {
@@ -492,7 +537,10 @@ function walk(s: RunState, t: Team): void {
       t.path.shift();
       if (!t.path.length) {
         log(s, `${teamName(t)}: ${pointOf(s.mountain, t.at).name ?? '地点'}(${pointOf(s.mountain, t.at).alt}m)に着いた`);
+        const label = t.order!.label;
         t.order = null;
+        afterTask(s, t, label);
+        return;
       }
     }
   }
@@ -556,13 +604,12 @@ export function tick(s: RunState): boolean {
   }
   // 食事(S24)
   if (MEALS.includes(now)) for (const t of s.teams) meal(s, t);
-  // 夕方の要望(S25・S28)
-  if (now === DUSK) {
-    for (const t of s.teams) {
-      if (t.order && t.order.label === '移動' && t.pushedDay !== d) {
-        s.asks.push({ kind: 'dusk', team: t.id });
-        log(s, `${teamName(t)}: 「今日はもう遅いので撤退したい」`);
-      }
+  // 引き上げの時刻を過ぎても長引いている(S25・S28)
+  for (const t of s.teams) {
+    if (t.order && t.order.label === '移動' && t.overdueDay !== d && isLate(s, t) && now >= retreatAt(s, t) + LATE_GRACE) {
+      t.overdueDay = d;
+      s.asks.push({ kind: 'dusk', team: t.id });
+      log(s, `${teamName(t)}: 「撤退したい」`);
     }
   }
   // 暗くなる(S26)
