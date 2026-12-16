@@ -45,6 +45,8 @@ import {
   node,
   orderAttack,
   orderCollect,
+  orderCarry,
+  X_CARRY_ITEMS,
   orderMove,
   orderPitch,
   orderScout,
@@ -293,6 +295,58 @@ function showDusk(): void {
   });
 }
 
+// ---------------- 運搬(どこから・どこへ・何をいくつ積むか) ----------------
+function showCarry(tid: string, from: string, to: string, items: Partial<Record<XItem, number>>): void {
+  const t = team(s, tid)!;
+  const reach = (a: string, b: string) => a === b || !!pathTo(s, t, a, b);
+  const places = s.mountain.nodes.filter((n) => s.nodes[n.id]!.seen && !n.summit && reach(t.at!, n.id));
+  const nm = (id: string) => (node(s, id).base ? 'BC' : node(s, id).name);
+  const st = s.nodes[from]!.stock;
+  const kg = Math.round(teamKg(t) + X_CARRY_ITEMS.reduce((a, k) => a + (items[k] ?? 0) * X_ITEM_KG[k], 0));
+  const cap = teamCap(s, t);
+  const opt = (sel: string, skip: string) => places.filter((n) => n.id !== skip).map((n) => `<option value="${n.id}" ${n.id === sel ? 'selected' : ''}>${esc(nm(n.id))}</option>`).join('');
+  $('sheet-box').innerHTML = `<h1>運搬(${esc(teamName(t))})</h1>
+    <p class="k">積む地点へ行って荷を積み、行き先まで運んで止まります。荷を置く数は、着いてから積み替えで決めます。携帯食料は運搬では運べません。</p>
+    <p>積む地点 <select id="c-from" aria-label="積む地点">${opt(from, '')}</select> → 行き先 <select id="c-to" aria-label="行き先"><option value="">選ぶ</option>${opt(to, from)}</select></p>
+    <table class="xfer"><tr><th>物</th><th>${esc(nm(from))}にある</th><th></th><th>積む</th></tr>
+    ${X_CARRY_ITEMS.map((k) => `<tr><td>${X_ITEM_NAME[k]}</td><td>${st[k]}</td><td>
+      <button class="small" data-c="${k}" data-d="-5" type="button" ${(items[k] ?? 0) > 0 ? '' : 'disabled'}>−5</button>
+      <button class="small" data-c="${k}" data-d="-1" type="button" ${(items[k] ?? 0) > 0 ? '' : 'disabled'}>−</button>
+      <button class="small" data-c="${k}" data-d="1" type="button" ${(items[k] ?? 0) < st[k] ? '' : 'disabled'}>+</button>
+      <button class="small" data-c="${k}" data-d="5" type="button" ${(items[k] ?? 0) < st[k] ? '' : 'disabled'}>+5</button></td><td>${items[k] ?? 0}</td></tr>`).join('')}</table>
+    <p>荷の重さ(今持っている物を含む) <b class="${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</b></p>
+    <p id="c-err" class="warn"></p>
+    <p><button id="c-go" class="primary" type="button">運搬させる</button> <button id="c-no" class="small quiet" type="button">やめる</button></p>`;
+  $('sheet').hidden = false;
+  const box = $('sheet-box');
+  (box.querySelector('#c-from') as HTMLSelectElement).addEventListener('change', (ev) => showCarry(tid, (ev.target as HTMLSelectElement).value, '', {}));
+  (box.querySelector('#c-to') as HTMLSelectElement).addEventListener('change', (ev) => showCarry(tid, from, (ev.target as HTMLSelectElement).value, items));
+  for (const b of box.querySelectorAll<HTMLButtonElement>('[data-c]'))
+    b.addEventListener('click', () => {
+      const k = b.dataset.c as XItem;
+      const n = Math.max(0, Math.min(st[k], (items[k] ?? 0) + Number(b.dataset.d)));
+      showCarry(tid, from, to, { ...items, [k]: n });
+    });
+  box.querySelector('#c-no')!.addEventListener('click', () => {
+    $('sheet').hidden = true;
+    render();
+  });
+  box.querySelector('#c-go')!.addEventListener('click', () => {
+    if (!to) {
+      box.querySelector('#c-err')!.textContent = '行き先を選ぶ';
+      return;
+    }
+    const r = orderCarry(s, tid, from, to, items);
+    if (!r.ok) {
+      box.querySelector('#c-err')!.textContent = r.error!;
+      return;
+    }
+    $('sheet').hidden = true;
+    alertHint('');
+    render();
+  });
+}
+
 // ---------------- 地図 ----------------
 const P = (n: XNode, W: number, H: number) => [16 + (W - 32) * n.x, 16 + (H - 32) * n.y] as const;
 function contours(W: number, H: number): string {
@@ -485,6 +539,7 @@ function teamPanel(t: XTeam): string {
       ${btn('scout', '探査…', idle)}
       ${btn('work', '工作…', idle || (t.pos !== null && t.order === null))}
       ${btn('move', '移動…', !tied)}
+      ${btn('carry', '運搬…', idle)}
       ${btn('collect', '回収…', idle)}
       ${btn('pitch', 'テント設営', idle && t.load.tent > 0)}
       ${btn('strike', 'テント撤去', idle && (ns?.tents ?? 0) > 0)}
@@ -599,6 +654,10 @@ $('side').addEventListener('click', (ev) => {
 
 function order(o: string): void {
   const t = team(s, sel.id)!;
+  if (o === 'carry') {
+    showCarry(t.id, t.at!, '', {});
+    return;
+  }
   let r: { ok: boolean; error?: string } = { ok: true };
   if (o === 'scout' || o === 'work' || o === 'move' || o === 'collect') {
     target = { kind: o, team: t.id };

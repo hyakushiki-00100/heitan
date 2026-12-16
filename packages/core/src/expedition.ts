@@ -140,7 +140,9 @@ export type XOrder =
   | { kind: 'work'; to: string }
   | { kind: 'pitch' }
   | { kind: 'strike' }
-  | { kind: 'collect'; to: string };
+  | { kind: 'collect'; to: string }
+  /** 運搬: from へ行って items を積み、to へ運んで止まる(荷を置くのは着いてから積み替えで) */
+  | { kind: 'carry'; from: string; to: string; items: XStock; path: string[]; loaded: boolean };
 
 export interface XTeam {
   id: string;
@@ -805,6 +807,59 @@ export function orderStrike(s: XState, teamId: string): R {
   return { ok: true };
 }
 
+/** 運搬で運べる物(携帯食料は運搬では運べない。手本どおり) */
+export const X_CARRY_ITEMS: XItem[] = X_ITEMS.filter((k) => k !== 'meal');
+const placeName = (s: XState, id: string): string => (node(s, id).base ? 'BC' : node(s, id).name);
+
+/**
+ * 運搬(手本: 命令で決めるのは どこから・どこへ・何をいくつ積むか。行き先に着いたら止まって次の指示を待つ。
+ * 荷を置く数は、着いてから積み替えで入れる。2026-12-16 ユーザー確認)
+ */
+export function orderCarry(s: XState, teamId: string, from: string, to: string, items: Partial<XStock>): R {
+  const t = team(s, teamId);
+  if (!ready(s, t) || !t.at) return { ok: false, error: '地点で止まっている隊だけ' };
+  if (down(s, t)) return { ok: false, error: '倒れた隊員がいる' };
+  if (from === to) return { ok: false, error: '積む地点と行き先が同じ' };
+  if (node(s, to).summit) return { ok: false, error: '頂上へはアタックでしか行けない' };
+  const want = emptyX();
+  for (const k of X_CARRY_ITEMS) want[k] = Math.max(0, Math.floor(items[k] ?? 0));
+  if ((items.meal ?? 0) > 0) return { ok: false, error: '携帯食料は運搬では運べない' };
+  if (!X_CARRY_ITEMS.some((k) => want[k] > 0)) return { ok: false, error: '積む物を決める' };
+  for (const k of X_CARRY_ITEMS) if (want[k] > s.nodes[from]!.stock[k]) return { ok: false, error: `${placeName(s, from)}に${X_ITEM_NAME[k]}が${want[k]}つない` };
+  if (teamKg(t) + stockKg(want) > teamCap(s, t) + 1e-9) return { ok: false, error: `重すぎて持てない(${Math.round(teamKg(t) + stockKg(want))} / ${teamCap(s, t)}kg)` };
+  const p1 = from === t.at ? [] : pathTo(s, t, t.at, from);
+  if (!p1) return { ok: false, error: `${placeName(s, from)}へ行ける道がない` };
+  if (!pathTo(s, t, from, to)) return { ok: false, error: `${placeName(s, to)}へ行ける道がない` };
+  t.order = { kind: 'carry', from, to, items: want, path: p1, loaded: false };
+  t.doing = `運搬(${placeName(s, from)}→${placeName(s, to)})`;
+  return { ok: true };
+}
+
+/** 分かっている道を1刻み歩く。道順の終わりに着いたら true */
+function walkStep(s: XState, t: XTeam, path: string[], dt: number): boolean {
+  if (!t.pos) {
+    const nx = path.shift();
+    if (!nx) return true;
+    const e = edgeBetween(s, t.at!, nx)!;
+    t.pos = { edge: e.id, from: t.at!, to: nx, t: 0 };
+    t.at = null;
+  }
+  const e = edge(s, t.pos.edge);
+  const h = edgeHours(s, t, e, t.pos.from);
+  if (!Number.isFinite(h)) {
+    t.doing = loadFactor(s, t) <= 0 ? '重すぎて動けない' : '動けない';
+    return false;
+  }
+  t.pos.t += dt / h;
+  if (t.pos.t >= 1) {
+    t.at = t.pos.to;
+    t.pos = null;
+    reveal(s, t.at);
+    return path.length === 0;
+  }
+  return false;
+}
+
 /** 取り付けた道具を外しながら、となりの地点へ歩く */
 export function orderCollect(s: XState, teamId: string, to: string): R {
   const t = team(s, teamId);
@@ -1096,6 +1151,37 @@ function act(s: XState, t: XTeam, speed = 1): void {
     t.doing = '探査中';
     o.left -= speed;
     if (o.left <= 0) scoutResult(s, t, o.at);
+    return;
+  }
+  if (o.kind === 'carry') {
+    t.doing = `運搬(${placeName(s, o.from)}→${placeName(s, o.to)})`;
+    if (!o.loaded) {
+      if (t.at !== o.from && !walkStep(s, t, o.path, dt)) return;
+      if (t.at !== o.from) return;
+      // 積む(ほかの隊が先に持って行っていれば、ある分だけ。重すぎる分は積まない)
+      const st = s.nodes[o.from]!.stock;
+      const short: string[] = [];
+      for (const k of X_CARRY_ITEMS) {
+        const fit = Math.floor((teamCap(s, t) - teamKg(t)) / X_ITEM_KG[k] + 1e-9);
+        const n = Math.max(0, Math.min(o.items[k], st[k], fit));
+        if (n < o.items[k]) short.push(`${X_ITEM_NAME[k]}${o.items[k] - n}`);
+        st[k] -= n;
+        t.load[k] += n;
+      }
+      if (short.length) say(s, `${placeName(s, o.from)}で積めなかった物がある(${short.join('・')})`, t, true);
+      o.loaded = true;
+      o.path = pathTo(s, t, o.from, o.to) ?? [];
+      if (!o.path.length) {
+        t.order = null;
+        t.doing = '待機';
+        say(s, `${placeName(s, o.to)}へ行ける道がない`, t, true);
+      }
+      return;
+    }
+    if (!walkStep(s, t, o.path, dt)) return;
+    t.order = null;
+    t.doing = '待機';
+    say(s, `運搬: ${placeName(s, o.to)}に着いた。荷を置く数は積み替えで決める`, t, true);
     return;
   }
   if (o.kind === 'collect') {

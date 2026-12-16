@@ -17,6 +17,7 @@ import {
   edgeKitNeed,
   edgeRouteM,
   answerFood,
+  orderCarry,
   answerScout,
   orderStrike,
   planCostX,
@@ -252,5 +253,26 @@ describe('D 登山 v3a', () => {
     const to = s.mountain.edges.find((e) => e.a === 'BC' || e.b === 'BC')!;
     orderMove(s, t2.id, to.a === 'BC' ? to.b : to.a);
     if (t2.order) expect(moveMember(s, t1.leader, t2.id).ok).toBe(false);
+  });
+
+  it('運搬: 積む地点で積んで行き先で止まる。荷は置かない。携帯食料は運べない(2026-12-16 ユーザー確認)', () => {
+    const s = createExpedition(8);
+    startExpedition(s, suggestBuyX(s));
+    s.edges['BC-n1']!.know = 'scouted';
+    s.nodes.n1!.seen = true;
+    while (s.min % 1440 !== 7 * 60) tickX(s);
+    expect(orderCarry(s, 't1', 'BC', 'n1', { meal: 1, tent: 1 }).ok).toBe(false);
+    expect(orderCarry(s, 't1', 'BC', 'n1', { pack: 9999 }).ok).toBe(false);
+    const packs = s.nodes.BC!.stock.pack;
+    expect(orderCarry(s, 't1', 'BC', 'n1', { pack: 3, tent: 2 }).ok).toBe(true);
+    for (let i = 0; i < 144 && s.teams[0]!.order; i++) tickX(s);
+    const t = s.teams[0]!;
+    expect(t.at).toBe('n1');
+    expect(t.order).toBeNull();
+    expect(t.load.pack).toBe(3);
+    expect(t.load.tent).toBe(2);
+    expect(s.nodes.BC!.stock.pack).toBe(packs - 3);
+    expect(s.nodes.n1!.stock.pack).toBe(0); // 着いても置かない
+    expect(xLedgerGap(s)).toEqual({ food: 0, tent: 0, rope: 0, wall: 0, level: 0, oxy: 0 });
   });
 });
