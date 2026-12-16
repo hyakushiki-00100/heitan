@@ -16,7 +16,8 @@ import {
   darkAt,
   edgeKitNeed,
   edgeRouteM,
-  orderOpen,
+  answerFood,
+  answerScout,
   orderStrike,
   planCostX,
   orderWork,
@@ -42,23 +43,40 @@ describe('D 登山 v3a', () => {
     expect(heavy).toBeGreaterThan(light);
   });
 
-  it('行き止まりは探査で分かり、確定できない', () => {
+  it('探査: 隊は始めた地点に残って1本ずつ報告。同じ地点で探し直せて、出し尽くすと見つからない', () => {
     const s = createExpedition(2);
     startExpedition(s, suggestBuyX(s));
-    // 日が傾くと引き返すので、分かるまで毎朝出し直す
-    const scoutUntil = (from: string, to: string, id: string) => {
-      for (let i = 0; i < 144 * 6 && s.edges[id]!.know === 'unknown'; i++) {
-        const t = s.teams[0]!;
-        if (t.at === from && !t.order && s.min % 1440 >= 6 * 60 && s.min % 1440 < 9 * 60) orderScout(s, 't1', to);
-        tickX(s);
-      }
+    // 次の報告まで進める(夜は探査しない)
+    const report = () => {
+      for (let i = 0; i < 144 * 5 && !(s.scoutAsks ?? []).some((x) => x.team === 't1'); i++) tickX(s);
+      return (s.scoutAsks ?? []).find((x) => x.team === 't1')!;
     };
-    scoutUntil('BC', 'e1', 'BC-e1');
-    expect(s.edges['BC-e1']!.know).toBe('scouted');
-    for (let i = 0; i < 144 && s.teams[0]!.at !== 'e1'; i++) tickX(s);
-    scoutUntil('e1', 'n4', 'e1-n4');
-    expect(s.edges['e1-n4']!.dead).toBe(true);
-    expect(confirmEdge(s, 'e1-n4').ok).toBe(false);
+    expect(orderScout(s, 't1', 'BC').ok).toBe(true);
+    const found = new Set<string>();
+    let r = report();
+    for (let k = 0; k < 40 && found.size < 2; k++) {
+      expect(s.teams[0]!.at).toBe('BC'); // 始めた地点に残る
+      if (r.found) {
+        expect(s.edges[r.found]!.know).toBe('scouted');
+        found.add(r.found);
+      }
+      if (found.size < 2) {
+        expect(answerScout(s, 't1', 'again').ok).toBe(true);
+        r = report();
+      }
+    }
+    // BC から出る道は2本(n1・東の氷河)。両方見つかったら、もう見つからない
+    expect([...found].sort()).toEqual(['BC-e1', 'BC-n1']);
+    expect(answerScout(s, 't1', 'again').ok).toBe(true);
+    expect(report().found).toBeNull();
+    // 東の氷河は行き止まり: 行って探査しても、先のルートは見つからない
+    expect(orderScout(s, 't1', 'e1').ok).toBe(true);
+    const r2 = report();
+    expect(s.teams[0]!.at).toBe('e1');
+    expect(r2.found).toBeNull();
+    // 「前方の探査を続けよ」は見つけたルートがあるときだけ
+    expect(answerScout(s, 't1', 'ahead').ok).toBe(false);
+    expect(answerScout(s, 't1', 'home').ok).toBe(true);
   });
 
   it('工作は確定したルートだけ、道具を使う', () => {
@@ -78,7 +96,9 @@ describe('D 登山 v3a', () => {
     const s = createExpedition(4);
     startExpedition(s, suggestBuyX(s));
     newTeam(s, 't1', [s.members[7]!.id]);
-    orderScout(s, 't2', 'n1');
+    s.edges['BC-n1']!.know = 'scouted';
+    while (s.min % 1440 !== 7 * 60) tickX(s);
+    orderMove(s, 't2', 'n1');
     for (let i = 0; i < 20; i++) tickX(s);
     expect(finishX(s).ok).toBe(false);
   });
@@ -113,23 +133,30 @@ describe('D 登山 v3a', () => {
     for (const e of s.mountain.edges) expect(edgeKitNeed(s, e)).toBe(Math.max(1, Math.ceil(edgeRouteM(s, e) / 50)));
   });
 
-  it('食事は5時と18時。携帯食料を持つ隊だけが食べ、パックは自動で開けない', () => {
+  it('食事は5時と18時。キャンプで待機中はキャンプのパックを開けて食べ、外で腹が減ると「食料パックから食べてくれ」を待つ', () => {
     const s = createExpedition(6);
     startExpedition(s, suggestBuyX(s));
     newTeam(s, 't1', [s.members[4]!.id, s.members[5]!.id, s.members[6]!.id, s.members[7]!.id]);
     transfer(s, 't1', 'pack', 1);
-    // t1 はパックだけ、t2 は何も持たない。BC の置き物もパックだけ
-    while (s.min % 1440 !== 5 * 60) tickX(s);
-    expect(s.eaten).toBe(0);
+    const packs = s.nodes.BC!.stock.pack;
+    // 最初の食事の時刻: BC で待機中の2隊は、BC の食料パックを開けて食べる(隊の荷のパックは開けない)
+    while (s.eaten === 0) tickX(s);
+    expect([5 * 60, 18 * 60]).toContain(s.min % 1440);
+    expect(s.eaten).toBe(8);
+    expect(s.nodes.BC!.stock.pack).toBe(packs - 1);
+    expect(s.nodes.BC!.stock.meal).toBe(2);
     expect(s.teams[0]!.load.pack).toBe(1);
-    // パックを開けると携帯食料10個
+    expect(xLedgerGap(s).food).toBe(0);
+    // 外に出た隊(パックだけ持つ)は食事の時間に食べず、腹が減ると連絡してくる
+    s.edges['BC-n1']!.know = 'scouted';
     while (s.min % 1440 !== 7 * 60) tickX(s);
-    expect(orderOpen(s, 't1', 'load').ok).toBe(true);
-    expect(orderScout(s, 't1', 'n1').ok).toBe(false); // 開けている間は手が離せない
-    for (let i = 0; i < 3; i++) tickX(s);
-    expect(s.teams[0]!.load.meal).toBe(10);
-    while (s.min % 1440 !== 18 * 60) tickX(s);
-    expect(s.eaten).toBe(4);
+    expect(orderMove(s, 't1', 'n1').ok).toBe(true);
+    for (const id of s.teams[0]!.members) s.members.find((m) => m.id === id)!.full = 10;
+    for (let i = 0; i < 6; i++) tickX(s); // 1時間ごとに確かめる
+    expect(s.foodAsks).toContain('t1');
+    expect(s.teams[0]!.pos).not.toBeNull(); // 道の途中
+    expect(answerFood(s, 't1', true).ok).toBe(true);
+    expect(s.teams[0]!.load.pack).toBe(0);
     expect(s.teams[0]!.load.meal).toBe(6);
     expect(s.teams[0]!.eating).toBeGreaterThan(0);
     expect(xLedgerGap(s).food).toBe(0);
@@ -150,8 +177,9 @@ describe('D 登山 v3a', () => {
     const mk = () => {
       const s = createExpedition(4);
       startExpedition(s, suggestBuyX(s));
+      s.edges['BC-n1']!.know = 'scouted';
       while (s.min % 1440 !== 15 * 60 + 40) tickX(s);
-      expect(orderScout(s, 't1', 'n1').ok).toBe(true);
+      expect(orderMove(s, 't1', 'n1').ok).toBe(true);
       while (s.min % 1440 !== 16 * 60) tickX(s);
       expect(s.asks).toContain('t1');
       return s;

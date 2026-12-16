@@ -75,7 +75,7 @@ export interface XMountain {
 const N = (id: string, name: string, terr: string, x: number, y: number, alt: number, campMax: number, extra: Partial<XNode> = {}): XNode => ({ id, name, terr, x, y, alt, campMax, ...extra });
 const E = (a: string, b: string, kind: EdgeKind, pass = true, note?: string): XEdge => ({ id: `${a}-${b}`, a, b, kind, pass, note });
 
-/** 自作の山「白鷺岳」。南の雪稜(長いが易しい)と西壁(短いが壁)。行き止まりが2つ */
+/** 自作の山「白鷺岳」。南の雪稜(長いが易しい)と西壁(短いが壁)。行き止まり(その先の道がない地点)が2つ: 東のクーロワール・東の氷河 */
 export const X_MOUNTAINS: XMountain[] = [
   {
     id: 'shirasagi',
@@ -106,9 +106,7 @@ export const X_MOUNTAINS: XMountain[] = [
       E('n5', 'n6', 'wall'),
       E('n6', 'S', 'rock'),
       E('n4', 'd1', 'ice'),
-      E('d1', 'n6', 'rock', false, '落石が多く、この先にルートはない'),
       E('BC', 'e1', 'snow'),
-      E('e1', 'n4', 'ice', false, '大きなクレバスで先へ進めない'),
       E('n1', 'w1', 'snow'),
       E('w1', 'w2', 'snow'),
       E('w2', 'w3', 'wall'),
@@ -137,13 +135,12 @@ export interface XMember {
 
 export type XOrder =
   | { kind: 'move'; to: string; path: string[]; attack?: boolean }
-  | { kind: 'scout'; to: string; turned?: boolean }
+  /** 探査: at の地点へ行き(path)、そこで探査する。left は探査の残りの刻み */
+  | { kind: 'scout'; at: string; path: string[]; left: number }
   | { kind: 'work'; to: string }
   | { kind: 'pitch' }
   | { kind: 'strike' }
-  | { kind: 'collect'; to: string }
-  /** 食料パックを開ける(from: 隊の荷か、いる地点の置き物か) */
-  | { kind: 'open'; from: 'load' | 'node' };
+  | { kind: 'collect'; to: string };
 
 export interface XTeam {
   id: string;
@@ -157,7 +154,7 @@ export interface XTeam {
   pos: { edge: string; from: string; to: string; t: number } | null;
   order: XOrder | null;
   home: string;
-  /** 食料パックを開ける・テントを張るなど、手が離せない残りの刻み */
+  /** テントを張る・たたむなど、手が離せない残りの刻み */
   busy: number;
   /** 食事中の残りの刻み(この間は進まない) */
   eating?: number;
@@ -310,6 +307,10 @@ export interface XState {
   nextTeam: number;
   /** 「今日はもう引き上げたい」と言ってきて、返事を待っている隊 */
   asks?: string[];
+  /** 探査の結果を報告して、返事を待っている隊(found: 見つけた道。null は見つからなかった) */
+  scoutAsks?: { team: string; found: string | null }[];
+  /** 携帯食料が切れて腹を空かせ、返事を待っている隊 */
+  foodAsks?: string[];
 }
 
 const NAMES = ['沢井', '森', '葛西', '早川', '三島', '吉岡', '南', '有村', '桐生', '野口'];
@@ -532,16 +533,23 @@ export function startExpedition(s: XState, buy: XStock): { ok: boolean; error?: 
   return { ok: true };
 }
 
-/** 地点に着いたら、そこから出る道の先が見える */
+/** 地点に着いた(そこから出る道は、探査して見つけるまで分からない) */
 function reveal(s: XState, nid: string): void {
   s.nodes[nid]!.visited = true;
   s.nodes[nid]!.seen = true;
-  for (const e of edgesOf(s, nid)) s.nodes[other(e, nid)]!.seen = true;
+}
+
+/** シード付きの乱数を1つ引く(状態は s に残す) */
+function roll(s: XState): number {
+  const r = new Rng(s.rngState);
+  const v = r.next();
+  s.rngState = r.state;
+  return v;
 }
 
 // ---------------- 編成・積み替え ----------------
 /** テントの設営・撤去、食料パックの開封の最中で手が離せない */
-export const xTied = (t: XTeam): boolean => t.busy > 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike' || t.order?.kind === 'open');
+export const xTied = (t: XTeam): boolean => t.busy > 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike');
 const idle = (t: XTeam): boolean => t.at !== null && t.order === null && !xTied(t);
 
 /**
@@ -636,17 +644,6 @@ export function setHome(s: XState, teamId: string): void {
   if (t && t.at && (s.nodes[t.at]!.tents > 0 || node(s, t.at).base)) t.home = t.at;
 }
 
-/** 食料パックを1つ開けて、携帯食料10個にする(隊の荷か、いる地点の置き物から)。手が離せない(時間は仮) */
-export function orderOpen(s: XState, teamId: string, from: 'load' | 'node'): { ok: boolean; error?: string } {
-  const t = team(s, teamId);
-  if (!t || s.phase !== 'run' || !t.at || t.order || xTied(t)) return { ok: false, error: '地点で止まっている隊だけ' };
-  if ((from === 'load' ? t.load.pack : s.nodes[t.at]!.stock.pack) <= 0) return { ok: false, error: '食料パックがない' };
-  t.order = { kind: 'open', from };
-  t.busy = OPEN_TICKS;
-  t.doing = '食料パックを開封';
-  return { ok: true };
-}
-
 // ---------------- 命令 ----------------
 type R = { ok: boolean; error?: string };
 const ready = (s: XState, t: XTeam | undefined): t is XTeam => !!t && s.phase === 'run' && !xTied(t);
@@ -692,16 +689,71 @@ export function orderAttack(s: XState, teamId: string): R {
   return r;
 }
 
-export function orderScout(s: XState, teamId: string, to: string): R {
+/** 探査にかかる刻み(仮: 2時間。手本の長さはわからない) */
+export const SCOUT_TICKS = 12;
+
+/**
+ * 探査: 隊を at の地点へ向かわせ、そこで探査させる(手本: 探索指示→隊移動→探索開始→結果報告)。
+ * 結果は「道を1本見つけた」か「見つからなかった」。隊は探査を始めた地点に残る
+ */
+export function orderScout(s: XState, teamId: string, at: string): R {
   const t = team(s, teamId);
   if (!ready(s, t) || !t.at) return { ok: false, error: '地点で止まっている隊だけ' };
   if (down(s, t)) return { ok: false, error: '倒れた隊員がいる' };
-  const e = edgeBetween(s, t.at, to);
-  if (!e) return { ok: false, error: 'となりの地点だけ探査できる' };
-  if (s.edges[e.id]!.know !== 'unknown') return { ok: false, error: 'もう探査した道' };
-  t.order = { kind: 'scout', to };
-  t.doing = `${node(s, to).name}へ探査`;
+  if (!s.nodes[at]?.seen) return { ok: false, error: '見つけている地点からだけ探査できる' };
+  const path = at === t.at ? [] : pathTo(s, t, t.at, at);
+  if (!path) return { ok: false, error: 'そこへ行ける道がない' };
+  t.order = { kind: 'scout', at, path, left: SCOUT_TICKS };
+  t.doing = at === t.at ? '探査' : `${node(s, at).base ? 'BC' : node(s, at).name}へ行って探査`;
+  dropAsk(s, t.id);
   return { ok: true };
+}
+
+/** 探査の結果を決める。見つかる見込みは探査の能力と天気で変わり、その地点の道を出し尽くすと見つからない(式は仮) */
+function scoutResult(s: XState, t: XTeam, at: string): void {
+  const cands = edgesOf(s, at).filter((e) => s.edges[e.id]!.know === 'unknown');
+  const p = Math.min(0.9, 0.2 + avgStat(s, t, 'scout') / 100) * WX_WORK[weatherToday(s)];
+  const here = node(s, at).base ? 'BC' : node(s, at).name;
+  t.order = null;
+  t.doing = '探査の報告';
+  if (!cands.length || roll(s) >= p) {
+    s.scoutAsks = [...(s.scoutAsks ?? []), { team: t.id, found: null }];
+    say(s, `${here}から探査したが、ルートを見つけられなかった`, t, true);
+    return;
+  }
+  const e = cands[Math.floor(roll(s) * cands.length)]!;
+  s.edges[e.id]!.know = 'scouted';
+  const to = node(s, other(e, at));
+  s.nodes[to.id]!.seen = true;
+  s.scoutAsks = [...(s.scoutAsks ?? []), { team: t.id, found: e.id }];
+  say(s, `${here}から${to.name}(${to.alt}m)へのルートを見つけた。${EDGE_NAME[e.kind]}、約${Math.round(edgeRouteM(s, e))}m。${to.campMax ? `テントは${to.campMax}張まで張れそうだ` : 'テントを張れる場所はなさそうだ'}`, t, true);
+}
+
+/** 探査の報告への返事(手本の3つ) */
+export type XScoutReply = 'ahead' | 'again' | 'home';
+export const X_SCOUT_REPLY: Record<XScoutReply, string> = {
+  ahead: '引き続き前方の探査を続けよ',
+  again: '他のルートは検討できないか?',
+  home: '探査を終えて、帰還せよ',
+};
+const dropAsk = (s: XState, id: string): void => {
+  s.scoutAsks = (s.scoutAsks ?? []).filter((a) => a.team !== id);
+};
+export function answerScout(s: XState, teamId: string, r: XScoutReply): R {
+  const ask = (s.scoutAsks ?? []).find((a) => a.team === teamId);
+  const t = team(s, teamId);
+  if (!ask || !t || !t.at) return { ok: false, error: '報告していない隊' };
+  if (r === 'ahead') {
+    if (!ask.found) return { ok: false, error: '見つけたルートがない' };
+    return orderScout(s, teamId, other(edge(s, ask.found), t.at));
+  }
+  if (r === 'again') return orderScout(s, teamId, t.at);
+  dropAsk(s, teamId);
+  if (t.at === t.home) {
+    t.doing = '待機';
+    return { ok: true };
+  }
+  return orderMove(s, teamId, t.home);
 }
 
 /** 探査した道をルートとして確定する(すぐ終わる) */
@@ -779,8 +831,6 @@ const DAY_START = 6 * 60;
 /** 食事の時刻(手本: 5:00〜6:00 と 18:00〜19:00) */
 const MEALS = [5 * 60, 18 * 60];
 const MEAL_TICKS = 6;
-/** 食料パックを開けるのにかかる刻み(仮) */
-const OPEN_TICKS = 3;
 /** 行動中の隊が「今日はもう引き上げたい」と言ってくる時刻(仮。手本: 昼過ぎに渋りだす) */
 const ASK_AT = 16 * 60;
 /** 満腹度: 1食で戻る量・1時間に減る量(仮。手本: じっとしていて 99→0 が 4日と3時間 ≒ 1時間に1) */
@@ -793,6 +843,8 @@ export function tickX(s: XState): void {
   if (s.phase !== 'run') return;
   s.min += 10;
   const hm = s.min % 1440;
+  // 別の命令を受けた隊の、探査の報告への返事待ちは消す
+  if (s.scoutAsks?.length) s.scoutAsks = s.scoutAsks.filter((a) => team(s, a.team)?.order === null);
   if (hm === 0) {
     const d = dayOf(s.min);
     if (d > s.mountain.days) {
@@ -807,11 +859,12 @@ export function tickX(s: XState): void {
   }
   if (hm === DAY_START) for (const t of s.teams) if (t.night === 'halt') t.night = undefined;
   if (MEALS.includes(hm)) for (const t of s.teams) eat(s, t);
+  if (hm % 60 === 0) askFood(s);
   if (hm === ASK_AT) askRetreat(s);
   const dark = darkAt(s);
   if (hm === dark) {
     for (const t of s.teams) {
-      if (t.night === 'push' || !t.order || t.order.kind === 'open') continue;
+      if (t.night === 'push' || !t.order) continue;
       if (t.pos) {
         t.night = 'halt';
         t.doing = 'ビバーク';
@@ -827,7 +880,7 @@ export function tickX(s: XState): void {
     const moving = (day && !halted) || pushing;
     const eatingNow = (t.eating ?? 0) > 0;
     if (eatingNow) t.eating!--;
-    else if (moving || (t.busy > 0 && t.order?.kind === 'open')) act(s, t, pushing ? NIGHT_SPEED : 1);
+    else if (moving) act(s, t, pushing ? NIGHT_SPEED : 1);
     if (t.night === 'push' && !t.order && t.busy === 0) t.night = undefined;
     body(s, t, (day || pushing) && !eatingNow, halted, pushing);
   }
@@ -838,7 +891,7 @@ const NIGHT_SPEED = 0.5;
 
 /** 行動中(移動・探査・工作・回収)で、帰還先にいない隊が「引き上げたい」と言ってくる */
 function askRetreat(s: XState): void {
-  s.asks = s.teams.filter((t) => t.order && t.order.kind !== 'open' && t.order.kind !== 'pitch' && t.order.kind !== 'strike' && !t.night && !(t.order.kind === 'move' && t.order.to === t.home)).map((t) => t.id);
+  s.asks = s.teams.filter((t) => t.order && t.order.kind !== 'pitch' && t.order.kind !== 'strike' && !t.night && !(t.order.kind === 'move' && t.order.to === t.home)).map((t) => t.id);
   for (const id of s.asks) say(s, '今日はもう遅いので、引き上げたい', team(s, id), true);
 }
 
@@ -874,22 +927,72 @@ export function answerDusk(s: XState, teamId: string, c: XDuskChoice): R {
  *  食べる物がない隊員は食べない(パックは自動では開けない)。食事は1時間かかる */
 function eat(s: XState, t: XTeam): void {
   const at = t.at;
+  // テントのあるキャンプ(BC を含む)で待機中なら、キャンプの携帯食料を先に食べ、なければキャンプの食料パックを開けて食べる
   const waiting = !!at && !t.order && (s.nodes[at]!.tents > 0 || node(s, at).base === true);
+  const st = waiting ? s.nodes[at!]!.stock : null;
   let ate = 0;
-  const hungry: string[] = [];
+  let opened = 0;
   for (const m of teamMembers(s, t)) {
-    if (waiting && s.nodes[at!]!.stock.meal > 0) s.nodes[at!]!.stock.meal--;
-    else if (t.load.meal > 0) t.load.meal--;
-    else {
-      if (m.full < 30) hungry.push(m.name);
-      continue;
+    if (st && st.meal <= 0 && st.pack > 0) {
+      st.pack--;
+      st.meal += MEALS_PER_PACK;
+      opened++;
     }
+    if (st && st.meal > 0) st.meal--;
+    else if (t.load.meal > 0) t.load.meal--;
+    else continue;
     s.eaten++;
     ate++;
     m.full = Math.min(99, m.full + FULL_MEAL);
   }
   if (ate) t.eating = MEAL_TICKS;
-  if (hungry.length) say(s, `携帯食料がなく、腹を空かせている(${hungry.join('・')})`, t, true);
+  if (opened) say(s, `キャンプの食料パックを${opened}つ開けて食べた`, t);
+}
+
+/** 空腹(満腹度がこれ未満)。携帯食料を持たず食料パックを持つ隊は「食料パックから食べてくれ」を待つ(値は仮) */
+const HUNGRY = 15;
+function askFood(s: XState): void {
+  for (const t of s.teams) {
+    if ((s.foodAsks ?? []).includes(t.id) || (t.eating ?? 0) > 0 || t.load.meal > 0) continue;
+    const waiting = !!t.at && !t.order && (s.nodes[t.at]!.tents > 0 || node(s, t.at).base === true);
+    if (waiting) continue;
+    if (!teamMembers(s, t).some((m) => m.full < HUNGRY)) continue;
+    const packs = t.load.pack + (t.at ? s.nodes[t.at]!.stock.pack : 0);
+    s.foodAsks = [...(s.foodAsks ?? []), t.id];
+    say(s, packs ? '携帯食料が切れて、腹が減って力が出ない' : '携帯食料も食料パックもなく、腹が減って力が出ない', t, true);
+  }
+}
+/** 「食料パックから食べてくれ」: 隊の荷(なければ、いる地点)の食料パックを開けて全員が食べる。食べ終わるまで止まる */
+export function answerFood(s: XState, teamId: string, eatPack: boolean): R {
+  const t = team(s, teamId);
+  if (!t || !(s.foodAsks ?? []).includes(teamId)) return { ok: false, error: '問いかけていない隊' };
+  if (!eatPack) {
+    s.foodAsks = s.foodAsks!.filter((id) => id !== teamId);
+    return { ok: true };
+  }
+  const src = t.load.pack > 0 ? t.load : t.at && s.nodes[t.at]!.stock.pack > 0 ? s.nodes[t.at]!.stock : null;
+  if (!src) return { ok: false, error: '食料パックを持っていない' };
+  s.foodAsks = s.foodAsks!.filter((id) => id !== teamId);
+  let ate = 0;
+  for (const m of teamMembers(s, t)) {
+    if (src.meal <= 0) {
+      if (src.pack <= 0) break;
+      src.pack--;
+      src.meal += MEALS_PER_PACK;
+    }
+    src.meal--;
+    s.eaten++;
+    ate++;
+    m.full = Math.min(99, m.full + FULL_MEAL);
+  }
+  // 開けた残りは携帯食料として隊が持つ
+  if (src !== t.load) {
+    t.load.meal += src.meal;
+    src.meal = 0;
+  }
+  if (ate) t.eating = MEAL_TICKS;
+  say(s, '食料パックを開けて食べた', t);
+  return { ok: true };
 }
 
 /** 体力: 動く・働くと減り、夜にテントで寝ると戻る */
@@ -931,7 +1034,7 @@ const NIGHT_COST = 1.2;
 function act(s: XState, t: XTeam, speed = 1): void {
   if (t.busy > 0) {
     t.busy--;
-    if (t.busy === 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike' || t.order?.kind === 'open')) finishBusy(s, t);
+    if (t.busy === 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike')) finishBusy(s, t);
     return;
   }
   const o = t.order;
@@ -966,48 +1069,60 @@ function act(s: XState, t: XTeam, speed = 1): void {
     }
     return;
   }
-  if (o.kind === 'scout' || o.kind === 'collect') {
+  if (o.kind === 'scout') {
+    // 探査する地点まで、分かっている道を歩く
+    if (t.pos || o.path.length) {
+      if (!t.pos) {
+        const nx = o.path.shift()!;
+        const e = edgeBetween(s, t.at!, nx)!;
+        t.pos = { edge: e.id, from: t.at!, to: nx, t: 0 };
+        t.at = null;
+      }
+      const e = edge(s, t.pos.edge);
+      const h = edgeHours(s, t, e, t.pos.from);
+      if (!Number.isFinite(h)) {
+        t.doing = loadFactor(s, t) <= 0 ? '重すぎて動けない' : '動けない';
+        return;
+      }
+      t.doing = `${node(s, o.at).base ? 'BC' : node(s, o.at).name}へ行って探査`;
+      t.pos.t += dt / h;
+      if (t.pos.t >= 1) {
+        t.at = t.pos.to;
+        t.pos = null;
+        reveal(s, t.at);
+      }
+      return;
+    }
+    t.doing = '探査中';
+    o.left -= speed;
+    if (o.left <= 0) scoutResult(s, t, o.at);
+    return;
+  }
+  if (o.kind === 'collect') {
     if (!t.pos) {
       const e = edgeBetween(s, t.at!, o.to)!;
       t.pos = { edge: e.id, from: t.at!, to: o.to, t: 0 };
       t.at = null;
     }
     const e = edge(s, t.pos.edge);
-    const h = edgeHours(s, t, e, t.pos.from, o.kind === 'scout' ? 'scout' : 'walk');
+    const h = edgeHours(s, t, e, t.pos.from);
     if (!Number.isFinite(h)) {
       t.doing = '動けない';
       return;
     }
     t.pos.t += dt / h;
-    if (o.kind === 'scout' && !e.pass && !o.turned && t.pos.t >= 0.5) {
-      const es = s.edges[e.id]!;
-      es.know = 'scouted';
-      es.dead = true;
-      o.turned = true;
-      say(s, `${e.note ?? 'この先にルートはない'}。引き返す`, t, true);
-      t.pos = { edge: e.id, from: t.pos.to, to: t.pos.from, t: 1 - t.pos.t };
-      return;
-    }
     if (t.pos.t >= 1) {
       t.at = t.pos.to;
       t.pos = null;
       reveal(s, t.at);
-      if (o.kind === 'scout') {
-        if (!o.turned) {
-          s.edges[e.id]!.know = 'scouted';
-          const n = node(s, t.at);
-          say(s, `${n.name}(${n.alt}m)まで探査した。${n.campMax ? `テントは${n.campMax}張まで張れる` : 'テントを張れる場所はない'}。ルートとして確定できる`, t, true);
-        } else say(s, '引き返して戻った', t);
-      } else {
-        const es = s.edges[e.id]!;
-        const kit = EDGE_KIT[e.kind];
-        const free = Math.floor((teamCap(s, t) - teamKg(t)) / X_ITEM_KG[kit]);
-        const take = Math.max(0, Math.min(es.kits, free));
-        es.kits -= take;
-        t.load[kit] += take;
-        if (es.kits === 0) es.prog = 0;
-        say(s, es.kits ? `${X_ITEM_NAME[kit]}を${take}つ回収した(重くて${es.kits}つ残した)` : `${X_ITEM_NAME[kit]}を${take}つ回収した`, t, true);
-      }
+      const es = s.edges[e.id]!;
+      const kit = EDGE_KIT[e.kind];
+      const free = Math.floor((teamCap(s, t) - teamKg(t)) / X_ITEM_KG[kit]);
+      const take = Math.max(0, Math.min(es.kits, free));
+      es.kits -= take;
+      t.load[kit] += take;
+      if (es.kits === 0) es.prog = 0;
+      say(s, es.kits ? `${X_ITEM_NAME[kit]}を${take}つ回収した(重くて${es.kits}つ残した)` : `${X_ITEM_NAME[kit]}を${take}つ回収した`, t, true);
       t.order = null;
       t.doing = '待機';
     }
@@ -1059,14 +1174,7 @@ function finishBusy(s: XState, t: XTeam): void {
   const o = t.order!;
   const st = s.nodes[t.at!]!;
   const n = node(s, t.at!);
-  if (o.kind === 'open') {
-    const src = o.from === 'load' ? t.load : st.stock;
-    if (src.pack > 0) {
-      src.pack--;
-      src.meal += MEALS_PER_PACK;
-      say(s, `食料パックを開けた(携帯食料 ${src.meal}個)`, t);
-    } else say(s, '開ける食料パックがなかった', t);
-  } else if (o.kind === 'pitch' && st.tents >= n.campMax) {
+  if (o.kind === 'pitch' && st.tents >= n.campMax) {
     say(s, 'ほかの隊が先に張って、張る場所がなくなった', t);
   } else if (o.kind === 'strike' && st.tents <= 0) {
     say(s, 'ほかの隊が先にたたんでいた', t);

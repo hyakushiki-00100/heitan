@@ -76,3 +76,9 @@ table.xfer td:first-child, table.xfer th:first-child { text-align: left; }
   #side { grid-row: auto; grid-column: 1; }
   #logbox { grid-row: auto; }
 }
+
+/* 編成: 隊員ごとの移し先ボタンは折り返す */
+.form { width: 100%; border-collapse: collapse; }
+.form td { padding: 4px 0; border-top: 1px solid var(--line, #e2e8f0); vertical-align: top; }
+.form td:first-child { width: 9em; }
+.form .fb { display: flex; flex-wrap: wrap; gap: 4px; }

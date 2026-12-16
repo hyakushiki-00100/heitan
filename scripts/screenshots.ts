@@ -223,31 +223,50 @@ async function main(): Promise<void> {
       const name = (n: string) => `d3-${n}-${device}`;
       await shoot(p, name('1-plan'), errors);
       await p.click('#go');
-      // 時間を流して、止まるまで待つ。夕方の問いかけが出たら撤退させる
+      // 時間を流して、止まるまで待つ。夕方の問いかけには撤退、空腹には「食料パックから食べてくれ」と答える。探査の報告が来たら止まる
       const runUntilStop = async () => {
         await p.click('#btn-run');
         for (let i = 0; i < 120; i++) {
           await p.waitForTimeout(250);
-          if (await p.isVisible('#sheet:not([hidden]) [data-dusk]')) {
-            await p.click('#sheet [data-dusk$=":retreat"]');
-            if (await p.isVisible('#sheet:not([hidden])')) await p.click('#dusk-later');
-          }
+          if (await p.isVisible('#sheet:not([hidden]) [data-dusk]')) await p.click('#sheet [data-dusk$=":retreat"]');
+          if (await p.isVisible('#sheet:not([hidden]) [data-food$=":1"]:not([disabled])')) await p.click('#sheet [data-food$=":1"]');
+          if (await p.isVisible('#sheet:not([hidden]) [data-scout]')) break;
+          if (await p.isVisible('#sheet:not([hidden]) #dusk-later')) await p.click('#dusk-later');
           if (!(await p.textContent('#btn-run'))!.includes('止める')) break;
         }
       };
-      for (let i = 0; i < 3; i++) await p.click('input[data-split]:not(:checked)');
-      await p.click('button[data-o=split]');
-      // 分けた隊(2隊)に BC の食料パックを開けさせる(開けている間は手が離せない)
-      await p.click('button[data-o=open-node]');
+      // 編成: 1人を新しい隊へ移す(リーダーの統率で人数の上限が決まる)
+      await p.click('button[data-fm][data-to=new]');
+      await shoot(p, name('2-formation'), errors);
       await p.click('button[data-selt=t1]');
       await p.click('button[data-x=rope][data-d="5"]');
+      // 探査: 始める地点(BC)を選ぶ → 探査 → 報告。ルートが見つかるまで「他のルート」で探し直す
       await p.click('button[data-o=scout]');
       await shoot(p, name('2-target'), errors);
-      await p.click('circle.hit[data-n=n1]');
+      await p.click('circle.hit[data-n=BC]');
       await p.click('#sp16');
-      for (let k = 0; k < 4 && !(await p.isVisible('text=まで探査した')); k++) await runUntilStop();
-      await shoot(p, name('3-report'), errors);
-      await p.click('circle.hit[data-n=n1]');
+      let ahead = false;
+      for (let k = 0; k < 8 && !ahead; k++) {
+        await runUntilStop();
+        if (!(await p.isVisible('#sheet:not([hidden]) [data-scout]'))) continue;
+        await shoot(p, name(k === 0 ? '3-report' : '3-report-again'), errors);
+        if (await p.isVisible('#sheet [data-scout="t1:ahead"]')) {
+          await p.click('#sheet [data-scout="t1:ahead"]');
+          ahead = true;
+        } else await p.click('#sheet [data-scout="t1:again"]');
+      }
+      if (!ahead) errors.push(`d3/${device}: 探査でルートが見つからなかった`);
+      if (await p.isVisible('#sheet:not([hidden]) #dusk-later')) await p.click('#dusk-later');
+      // 見つけた先へ少し歩かせる(BC を離れる)
+      await p.click('#btn-run');
+      for (let i = 0; i < 40; i++) {
+        await p.waitForTimeout(250);
+        const side = await p.evaluate(() => document.querySelector('#side')?.textContent ?? '');
+        if (side.includes('の途中')) break;
+      }
+      if ((await p.textContent('#btn-run'))!.includes('止める')) await p.click('#btn-run');
+      if (await p.isVisible('#sheet:not([hidden]) #dusk-later')) await p.click('#dusk-later');
+      await p.click('circle.hit[data-n=BC]');
       await shoot(p, name('4-node'), errors);
       // 全隊が BC にいないと撤収できない。まず断られるのを確かめ、1隊を BC へ戻してから撤収する
       await p.click('#btn-end');

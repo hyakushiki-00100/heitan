@@ -32,6 +32,10 @@ import {
   finishX,
   garbageKg,
   answerDusk,
+  answerScout,
+  answerFood,
+  X_SCOUT_REPLY,
+  type XScoutReply,
   xTied,
   X_DUSK_NAME,
   type XDuskChoice,
@@ -107,7 +111,7 @@ function showPlan(): void {
   $('sheet-box').innerHTML = `
     <h1>${esc(s.mountain.name)}(${node(s, 'S').alt}m)へ</h1>
     <p>隊員${s.members.length}人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します(撤収は全隊がBCにいるときだけ)。山に残したテント・道具・物資はゴミになり、<b>来年の協賛金が減ります</b>(評価も下がる)。</p>
-    <p class="k">進め方: 隊を分ける → 探査で道を見つける → 道を確定する → 道具で工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
+    <p class="k">進め方: 隊を分ける → 探査を始める地点を選んで探査させる(報告を見て、ルートを確定するか、同じ地点で別のルートを探すか、別の地点で探すかを決める) → 道を確定する → 道具で工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
     ${saved ? `<p><button id="resume" class="primary" type="button">続きから(${dayOf(saved.min)}日目)</button></p>` : ''}
     <h3>時期</h3>
     <p><select id="month" aria-label="登る月">${X_MONTHS.map((m) => `<option value="${m}" ${m === s.month ? 'selected' : ''}>${m}月</option>`).join('')}</select> <span class="k">${esc(X_MONTH_NOTE[s.month] ?? '')}</span></p>
@@ -118,7 +122,7 @@ function showPlan(): void {
     <h3>買い物</h3>
     <div class="buy">${X_BUY_ITEMS.map((k) => `<span>${X_ITEM_NAME[k]}<span class="k"> ${X_ITEM_KG[k]}kg・${yen(X_ITEM_PRICE[k])}${k === 'pack' ? `・${MEALS_PER_PACK}食分` : k === 'rope' || k === 'wall' ? `・${KIT_M}m分` : ''}</span></span><button class="small" data-b="${k}" data-d="-${step(k)}" type="button">−</button><span class="n">${buy[k]}</span><button class="small" data-b="${k}" data-d="${step(k)}" type="button">+</button>`).join('')}</div>
     <p>合計 <b class="${cost > s.money ? 'warn' : ''}">${yen(cost)}</b> / ${yen(s.money)}・重さ ${kg}kg <button id="sug" class="small quiet" type="button">自動設定</button></p>
-    <p class="k">食事は1日2回(5時台と18時台)。携帯食料を持っている隊だけが、その場で食べます(テントで待機中ならキャンプの携帯食料から)。食料パック1つは${MEALS_PER_PACK}食分。パックから食べる仕組みは手本の形を確認中で、この版ではまだ入っていません。テントは1張${TENT_CAP}人。工作は、岩壁・雪壁などの壁は登壁セット、それ以外は登攀セットを使い、1セットで${KIT_M}m進みます。整地セット・酸素ボンベは、この試作ではまだ使えません(運ぶだけ)。</p>
+    <p class="k">食事は1日2回(5時台と18時台)。携帯食料を持っている隊だけが、その場で食べます。テントのあるキャンプで待機中の隊は、キャンプの携帯食料を、なければキャンプの食料パックを開けて食べます。食料パック1つは${MEALS_PER_PACK}食分。外にいる隊は、携帯食料が切れて腹が減ると連絡してくるので「食料パックから食べてくれ」と答えると、止まってパックを開けて食べます。テントは1張${TENT_CAP}人。工作は、岩壁・雪壁などの壁は登壁セット、それ以外は登攀セットを使い、1セットで${KIT_M}m進みます。整地セット・酸素ボンベは、この試作ではまだ使えません(運ぶだけ)。</p>
     <p><button id="go" class="primary" type="button" ${cost > s.money ? 'disabled' : ''}>BCへ出発</button></p>`;
   $('sheet').hidden = false;
   document.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((b) =>
@@ -166,7 +170,7 @@ function showResult(): void {
     <ul class="journal"><li><b>ゴミ</b>${r.garbageKg}kg</li><li><b>余剰</b>持ち帰った使い残し ${r.surplusKg}kg(お金は取られないが、買いすぎは評価が下がる)</li></ul>
     <h3>作戦日誌</h3>
     <ul class="journal">${r.journal.map((j) => `<li><b>${j.day}日目</b>${esc(j.text)}</li>`).join('')}</ul>
-    <p class="k">v3a の試作です(手本の仕様に合わせて作り直し中: 段階1)。地図の作り(分岐・再探査・地形)、能力8種と体力・持久力、評価(ランク)・隊員の成長・年の持ち越し・事故は、これから入れます。</p>
+    <p class="k">v3a の試作です(手本の仕様に合わせて作り直し中: 段階1)。同じ2地点の間の別ルート・地形16種、能力8種と体力・持久力、評価(ランク)・隊員の成長・年の持ち越し・事故は、これから入れます。</p>
     <p><button id="again" class="primary" type="button">新しい遠征</button></p>`;
   $('sheet').hidden = false;
   $('again').addEventListener('click', () => {
@@ -196,7 +200,7 @@ function step(): void {
     if (s.phase !== 'run') break;
     if (stop) {
       setRunning(false);
-      if (s.asks?.length) showDusk();
+      if (pendingAsks()) showDusk();
       break;
     }
     const h = s.min % 1440;
@@ -212,37 +216,75 @@ function step(): void {
 }
 setInterval(step, 180);
 
-// ---------------- 夕方の判断 ----------------
+// ---------------- 隊からの問いかけ(夕方・探査の報告・空腹) ----------------
+const pendingAsks = (): number => (s.asks?.length ?? 0) + (s.scoutAsks?.length ?? 0) + (s.foodAsks?.length ?? 0);
+const DUSK_HELP: Record<XDuskChoice, string> = {
+  retreat: '今の行動をやめて帰還先へ戻る。暗くなるまでに着かなければ、道の途中でビバーク',
+  push: '今の行動を続ける。暗くなっても進むが、遅く、ひどく疲れる',
+};
+const SCOUT_HELP: Record<XScoutReply, string> = {
+  ahead: '見つけたルートの先の地点まで行き、そこから探査する',
+  again: '同じ地点で、別のルートを探す',
+  home: '探査をやめて帰還先へ戻る',
+};
+function teamLine(t: XTeam): string {
+  const low = Math.min(...teamMembers(s, t).map((m) => Math.round(m.hp)));
+  const hungry = Math.min(...teamMembers(s, t).map((m) => Math.round(m.full)));
+  return `<span class="k">${esc(where(t))}・いちばん疲れた人の体力 ${low}・満腹度 ${hungry}・携帯食料 ${t.load.meal}個・食料パック ${t.load.pack}個</span>`;
+}
+/** 隊の問いかけへの返事のボタン(シートと隊の欄で共用) */
+function askButtons(t: XTeam): string {
+  let h = '';
+  if ((s.asks ?? []).includes(t.id))
+    h += `<p>「今日はもう遅いので、引き上げたい」<br>${(['retreat', 'push'] as XDuskChoice[]).map((c) => `<button class="small" data-dusk="${t.id}:${c}" type="button" title="${DUSK_HELP[c]}">${X_DUSK_NAME[c]}</button>`).join(' ')}</p>`;
+  const sa = (s.scoutAsks ?? []).find((x) => x.team === t.id);
+  if (sa) {
+    const rs: XScoutReply[] = sa.found ? ['ahead', 'again', 'home'] : ['again', 'home'];
+    const e = sa.found ? edge(s, sa.found) : null;
+    const txt = e && t.at ? `${node(s, other(e, t.at)).name}へのルートを見つけた(確定は地点の欄から)` : 'ルートを見つけられなかった';
+    h += `<p>探査の報告: ${txt}<br>${rs.map((r) => `<button class="small" data-scout="${t.id}:${r}" type="button" title="${SCOUT_HELP[r]}">${X_SCOUT_REPLY[r]}</button>`).join(' ')}</p>`;
+  }
+  if ((s.foodAsks ?? []).includes(t.id)) {
+    const packs = t.load.pack + (t.at ? s.nodes[t.at]!.stock.pack : 0);
+    h += `<p>「携帯食料が切れて、腹が減って力が出ない」<br><button class="small" data-food="${t.id}:1" type="button" ${packs ? '' : 'disabled'}>食料パックから食べてくれ</button> <button class="small" data-food="${t.id}:0" type="button">そのまま続けてくれ</button></p>`;
+  }
+  return h;
+}
+function answerButton(b: HTMLElement): boolean {
+  if (b.dataset.dusk) {
+    const [id, c] = b.dataset.dusk.split(':') as [string, XDuskChoice];
+    answerDusk(s, id, c);
+  } else if (b.dataset.scout) {
+    const [id, r] = b.dataset.scout.split(':') as [string, XScoutReply];
+    const res = answerScout(s, id, r);
+    if (!res.ok) alertHint(res.error!);
+  } else if (b.dataset.food) {
+    const [id, v] = b.dataset.food.split(':') as [string, string];
+    const res = answerFood(s, id, v === '1');
+    if (!res.ok) alertHint(res.error!);
+  } else return false;
+  return true;
+}
 function showDusk(): void {
-  const asks = s.asks ?? [];
-  if (!asks.length) {
+  const ids = s.teams.filter((t) => askButtons(t)).map((t) => t.id);
+  if (!ids.length) {
     $('sheet').hidden = true;
     render();
     return;
   }
-  const choices: XDuskChoice[] = ['retreat', 'push'];
-  const help: Record<XDuskChoice, string> = {
-    retreat: '今の行動をやめて帰還先へ戻る。暗くなるまでに着かなければ、道の途中でビバーク',
-    push: '今の行動を続ける。暗くなっても進むが、遅く、ひどく疲れる',
-  };
-  $('sheet-box').innerHTML = `<h1>引き上げたいと言っている</h1>
-    <p>行動中の隊から「今日はもう遅いので、引き上げたい」と連絡が来た。答えないと、今の行動を続け、暗くなったら(${clock(darkAt(s))})その場でビバークする。</p>
-    ${asks
+  $('sheet-box').innerHTML = `<h1>隊からの連絡</h1>
+    <p class="k">答えないと、隊は今の行動を続けるか、その場で待ちます(夕方の連絡に答えないと、暗くなった(${clock(darkAt(s))})ところでビバーク)。</p>
+    ${ids
       .map((id) => {
         const t = team(s, id)!;
-        const low = Math.min(...teamMembers(s, t).map((m) => Math.round(m.hp)));
-        const hungry = Math.min(...teamMembers(s, t).map((m) => Math.round(m.full)));
-        return `<h3>${esc(teamName(t))} <span class="k">${esc(where(t))}・${esc(t.doing)}・いちばん疲れた人の体力 ${low}・満腹度 ${hungry}・携帯食料 ${t.load.meal}個</span></h3>
-        <p>${choices.map((c) => `<button class="small" data-dusk="${id}:${c}" type="button" title="${help[c]}">${X_DUSK_NAME[c]}</button>`).join(' ')}</p>`;
+        return `<h3>${esc(teamName(t))} ${teamLine(t)}</h3>${askButtons(t)}`;
       })
       .join('')}
-    <p class="k">${choices.map((c) => `<b>${X_DUSK_NAME[c]}</b>: ${help[c]}`).join('<br>')}</p>
     <p><button id="dusk-later" class="small quiet" type="button">あとで答える</button></p>`;
   $('sheet').hidden = false;
-  for (const b of $('sheet-box').querySelectorAll<HTMLButtonElement>('[data-dusk]'))
+  for (const b of $('sheet-box').querySelectorAll<HTMLButtonElement>('[data-dusk],[data-scout],[data-food]'))
     b.addEventListener('click', () => {
-      const [id, c] = b.dataset.dusk!.split(':') as [string, XDuskChoice];
-      answerDusk(s, id, c);
+      answerButton(b);
       showDusk();
     });
   $('dusk-later').addEventListener('click', () => {
@@ -285,6 +327,12 @@ function validTargets(): Set<string> {
   const t = team(s, target.team);
   if (!t) return out;
   const at = t.at;
+  if (target.kind === 'scout') {
+    // 探査を始める地点: 見つけていて、今いる所から行ける地点
+    if (!at) return out;
+    for (const n of s.mountain.nodes) if (s.nodes[n.id]!.seen && !n.summit && (n.id === at || pathTo(s, t, at, n.id))) out.add(n.id);
+    return out;
+  }
   if (target.kind === 'move') {
     const from = at ?? t.pos!.to;
     for (const n of s.mountain.nodes) if (s.nodes[n.id]!.seen && n.id !== at && (n.id === from || pathTo(s, t, from, n.id))) out.add(n.id);
@@ -297,7 +345,6 @@ function validTargets(): Set<string> {
   for (const e of edgesOf(s, at)) {
     const es = s.edges[e.id]!;
     const nx = other(e, at);
-    if (target.kind === 'scout' && es.know === 'unknown') out.add(nx);
     if (target.kind === 'work' && es.know === 'confirmed' && e.a === at && es.prog < 1) out.add(nx);
     if (target.kind === 'collect' && es.kits > 0) out.add(nx);
   }
@@ -317,12 +364,11 @@ function drawMap(): void {
     const B = node(s, e.b);
     const na = s.nodes[e.a]!;
     const nb = s.nodes[e.b]!;
-    if (es.know === 'unknown' && !(na.visited || nb.visited)) continue;
+    if (es.know === 'unknown') continue;
     if (!na.seen || !nb.seen) continue;
     const [x1, y1] = P(A, W, H);
     const [x2, y2] = P(B, W, H);
-    if (es.know === 'unknown') g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--grey)" stroke-width="2" stroke-dasharray="2 5"/>`;
-    else if (es.dead) {
+    if (es.dead) {
       g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--grey)" stroke-width="2" stroke-dasharray="7 5"/>`;
       const mx = (x1 + x2) / 2;
       const my = (y1 + y2) / 2;
@@ -431,10 +477,10 @@ function teamPanel(t: XTeam): string {
       .join('')}
     <h3>荷物 <span class="kg ${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</span></h3>
     <p class="k">${X_ITEMS.filter((k) => t.load[k] > 0).map((k) => `${X_ITEM_NAME[k]}${t.load[k]}`).join('・') || 'なし'}</p>
-    ${(s.asks ?? []).includes(t.id) ? `<p class="warn">「今日はもう遅いので、引き上げたい」 ${(['retreat', 'push'] as XDuskChoice[]).map((c) => `<button class="small" data-ans="${c}" type="button">${X_DUSK_NAME[c]}</button>`).join(' ')}</p>` : ''}
+    ${askButtons(t) ? `<div class="warn">${askButtons(t)}</div>` : ''}
     ${(t.eating ?? 0) > 0 ? `<p class="k">食事中(あと${(t.eating ?? 0) * 10}分)</p>` : ''}
     <h3>命令</h3>
-    ${tied ? `<p class="k warn">${t.order?.kind === 'open' ? '食料パックを開けている' : `テントの${t.order?.kind === 'pitch' ? '設営' : '撤去'}中`}で手が離せない(あと${t.busy * 10}分)</p>` : !idle && t.order ? `<p class="k">命令を実行中。別の命令は「止める」か「移動…」で</p>` : ''}
+    ${tied ? `<p class="k warn">テントの${t.order?.kind === 'pitch' ? '設営' : '撤去'}中で手が離せない(あと${t.busy * 10}分)</p>` : !idle && t.order ? `<p class="k">命令を実行中。別の命令は「止める」か「移動…」で</p>` : ''}
     <div class="orders">
       ${btn('scout', '探査…', idle)}
       ${btn('work', '工作…', idle || (t.pos !== null && t.order === null))}
@@ -459,14 +505,14 @@ function teamPanel(t: XTeam): string {
       ).join('')}</table>
       <h3>編成</h3>
       <p class="k">同じ地点で止まっている隊どうしで、隊員を移せます。人数はリーダー(★)の統率で決まる上限まで。</p>
-      <table class="xfer">${ms
+      <table class="form">${ms
         .map((m) => {
           const tos = others.map((o) => {
             const full = o.members.length + 1 > teamLeadCap(s, o);
             return `<button class="small" data-fm="${m.id}" data-to="${o.id}" type="button" ${full ? 'disabled' : ''} title="${teamName(o)} ${o.members.length}/${teamLeadCap(s, o)}人">${teamName(o)}へ${full ? '(満員)' : ''}</button>`;
           });
           const leadOk = m.id !== t.leader && leadCap(m) >= ms.length;
-          return `<tr><td>${m.id === t.leader ? '★' : ''}${esc(m.name)}<span class="k"> 統率${m.stats.lead}(${leadCap(m)}人)</span></td><td>
+          return `<tr><td>${m.id === t.leader ? '★' : ''}${esc(m.name)}<span class="k"> 統率${m.stats.lead}(${leadCap(m)}人)</span></td><td class="fb">
             <button class="small" data-lead="${m.id}" type="button" ${leadOk ? '' : 'disabled'}>リーダーに</button>
             <button class="small" data-fm="${m.id}" data-to="new" type="button" ${ms.length > 1 ? '' : 'disabled'}>新しい隊へ</button>
             ${tos.join(' ')}</td></tr>`;
@@ -479,8 +525,8 @@ function teamPanel(t: XTeam): string {
 function nodePanel(nid: string): string {
   const n = node(s, nid);
   const ns = s.nodes[nid]!;
-  if (!ns.visited) return `<h2>まだ分からない地点</h2><p class="k">となりの地点から探査すると分かります。</p>`;
-  const roads = edgesOf(s, nid).filter((e) => s.nodes[other(e, nid)]!.seen);
+  if (!ns.visited) return `<h2>${esc(n.name)}</h2><p class="k">探査で見つけたルートの先の地点(${n.alt}m)。まだ誰も行っていない。</p>`;
+  const roads = edgesOf(s, nid).filter((e) => s.edges[e.id]!.know !== 'unknown');
   const alts = s.mountain.nodes.filter((m) => s.nodes[m.id]!.visited).sort((a, b) => a.alt - b.alt);
   const here = s.teams.filter((t) => t.at === nid);
   return `
@@ -530,9 +576,7 @@ $('side').addEventListener('click', (ev) => {
     }
     const r = transfer(s, t.id, k, d);
     if (!r.ok) alertHint(r.error!);
-  } else if (b.dataset.ans) {
-    const r = answerDusk(s, sel.id, b.dataset.ans as XDuskChoice);
-    if (!r.ok) alertHint(r.error!);
+  } else if (answerButton(b)) {
   } else if (b.dataset.fm) {
     const t = team(s, sel.id)!;
     if (b.dataset.to === 'new') {
@@ -562,7 +606,7 @@ function order(o: string): void {
     if (!ok.size) {
       target = null;
       alertHint(o === 'scout' ? 'ここから探査できる道がない' : o === 'work' ? 'ここから工作できる道がない(探査して確定した道だけ。下から上へ)' : o === 'collect' ? 'ここに道具を取り付けた道がない' : '行ける地点がない');
-    } else alertHint('地図で行き先(赤い丸)を選ぶ');
+    } else alertHint(o === 'scout' ? '地図で、探査を始める地点(赤い丸)を選ぶ。隊はそこへ行って探査し、見つけたルートを報告する' : '地図で行き先(赤い丸)を選ぶ');
     render();
     return;
   }

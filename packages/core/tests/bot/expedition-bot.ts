@@ -6,7 +6,7 @@ import {
   EDGE_KIT,
   X_ITEMS,
   answerDusk,
-  orderOpen,
+  answerFood,
   edgeKitNeed,
   X_ITEM_KG,
   confirmEdge,
@@ -55,13 +55,11 @@ function dropAll(s: XState, t: XTeam, keep: Partial<Record<XItem, number>> = {})
     if (n > 0) transfer(s, t.id, k, -n);
   }
 }
-/** 携帯食料を want 個持つ。足りなければ地点の携帯食料を取り、それも足りなければパックを開ける(開けたら true) */
+/** 携帯食料を want 個持つ。足りなければ地点の携帯食料を取り、それも足りなければ食料パックを1つ持つ(腹が減ったらパックから食べる) */
 function meals(s: XState, t: XTeam, want: number): boolean {
   if (!t.at || t.load.meal >= want) return false;
   take(s, t, 'meal', want - t.load.meal);
-  if (t.load.meal >= want) return false;
-  if (s.nodes[t.at]!.stock.pack > 0) return orderOpen(s, t.id, 'node').ok;
-  if (t.load.pack > 0) return orderOpen(s, t.id, 'load').ok;
+  if (t.load.meal < want && t.load.pack === 0) take(s, t, 'pack', 1);
   return false;
 }
 const minHp = (s: XState, t: XTeam) => Math.min(...t.members.map((id) => s.members.find((m) => m.id === id)!.hp));
@@ -130,8 +128,8 @@ function lead(s: XState, t: XTeam, mem: { summitDone: boolean }): void {
     return;
   }
   if (es.know === 'unknown') {
-    if (at === a) orderScout(s, t.id, b);
-    else orderMove(s, t.id, a);
+    // a の地点で、b へのルートが見つかるまで探査を繰り返す
+    orderScout(s, t.id, a);
     return;
   }
   const kit = EDGE_KIT[e.kind];
@@ -182,12 +180,8 @@ function carrier(s: XState, t: XTeam): void {
       orderPitch(s, t.id);
       return;
     }
-    // 上のキャンプでは、置いたパックを開けておく(待機中の隊はキャンプの携帯食料を食べる)
+    // 上のキャンプに荷を置く(待機中の隊はキャンプの携帯食料・食料パックを食べる)
     dropAll(s, t, { meal: t.members.length * 2 });
-    if (s.nodes[at]!.stock.meal < 12 && s.nodes[at]!.stock.pack > 0) {
-      orderOpen(s, t.id, 'node');
-      return;
-    }
     if (!late(s) || s.nodes[at]!.tents === 0) orderMove(s, t.id, 'BC');
     return;
   }
@@ -284,6 +278,8 @@ export function playX(seed: number, bot: XBot, trace = false): XBotResult {
       const t = s.teams.find((x) => x.id === id)!;
       answerDusk(s, id, t.order?.kind === 'move' || t.order?.kind === 'collect' ? 'push' : 'retreat');
     }
+    // 空腹の連絡: 食料パックがあれば「食料パックから食べてくれ」
+    for (const id of [...(s.foodAsks ?? [])]) if (!answerFood(s, id, true).ok) answerFood(s, id, false);
     const hm = s.min % 1440;
     if (trace && hm === 17 * 60) {
       const es = ROUTE.slice(0, -1).map((n, k) => { const e = s.edges[edgeBetween(s, n, ROUTE[k + 1]!)!.id]!; return e.know.charAt(0) + Math.round(e.prog * 100); }).join(' ');
@@ -301,16 +297,6 @@ export function playX(seed: number, bot: XBot, trace = false): XBotResult {
         continue;
       }
       if (!idle(t)) continue;
-      // テントのある地点で待つ隊のために、携帯食料が少なければパックを開けておく
-      if (t.at && (t.at === 'BC' || s.nodes[t.at]!.tents > 0) && s.nodes[t.at]!.stock.meal < s.members.length && s.nodes[t.at]!.stock.pack > 0) {
-        orderOpen(s, t.id, 'node');
-        continue;
-      }
-      // 自分の荷に携帯食料がなく、腹が減っていればパックを開ける
-      if (t.load.meal < t.members.length && t.load.pack > 0 && t.members.some((id) => s.members.find((m) => m.id === id)!.full < 60)) {
-        orderOpen(s, t.id, 'load');
-        continue;
-      }
       if (phase === 'down') withdraw(s, t);
       else if (t.id === 't1') lead(s, t, mem);
       else carrier(s, t);
