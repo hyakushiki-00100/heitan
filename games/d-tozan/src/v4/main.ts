@@ -1,0 +1,267 @@
+// D 登山(作り直し)の画面。第1期 1b: 最初の画面(P1)と計画(P2〜P5)。
+// 作戦の画面は 1c 以降で足す。番号は docs/d-checklist.md。
+import m0 from '../../data/mountain1.json';
+import { type TMountain, pointOf } from '../../../../packages/core/src/tozan/map';
+import {
+  ITEM,
+  ITEMS,
+  type Item,
+  MONTHS,
+  MONTH_NOTE,
+  PARTY_MAX,
+  ROSTER_MAX,
+  STATS,
+  STAT_NAME,
+  type Plan,
+  autoBuy,
+  bcInfo,
+  budget,
+  chooseBC,
+  chooseMonth,
+  createPlan,
+  expectedDays,
+  goodsKg,
+  joinAll,
+  setBuy,
+  setJoin,
+  startProblems,
+} from '../../../../packages/core/src/tozan/plan';
+import { TITLE_MENU } from './menu';
+
+const mountain = m0 as unknown as TMountain;
+const app = document.getElementById('app')!;
+const stepsNav = document.getElementById('steps')!;
+
+type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget' | 'ready';
+const STEP_NAME: [Screen, string][] = [
+  ['bc', '1 山と BC'],
+  ['month', '2 時期'],
+  ['party', '3 隊員'],
+  ['budget', '4 予算'],
+];
+
+let plan: Plan = createPlan(Date.now() % 100000, mountain);
+let screen: Screen = 'title';
+let msg = '';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const yen = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('ja-JP')}円`;
+const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n);
+const monthName = (mo: number) => `${mo}月`;
+const COLOR: Record<string, string> = { red: 'var(--red)', blue: 'var(--blue)', green: 'var(--green)' };
+
+function go(s: Screen): void {
+  screen = s;
+  msg = '';
+  render();
+}
+
+function renderSteps(): void {
+  if (screen === 'title') {
+    stepsNav.innerHTML = '';
+    return;
+  }
+  stepsNav.innerHTML = STEP_NAME.map(
+    ([s, name]) => `<button type="button" data-go="${s}" class="${s === screen ? 'on' : 'quiet'}">${name}</button>`,
+  ).join('');
+}
+
+/** P1 最初の画面: 登山計画・登山隊の記録・隊員の編集・システム(記録と隊員の編集は第3期) */
+function titleView(): string {
+  const bs = TITLE_MENU.map((x) =>
+    x.go
+      ? `<button type="button" class="primary" data-go="${x.go}">${x.label}</button>`
+      : `<button type="button" disabled>${x.label}<small>${x.later}</small></button>`,
+  ).join('');
+  return `<div class="menu">${bs}</div>`;
+}
+
+/** 計画の地図: BC と、作戦アドバイスのルート(主な地点を結んだ線)だけを出す。細かい道は探査で分かる */
+function planMap(bcId: string | null): string {
+  const S = 1000;
+  const P = (id: string) => {
+    const p = pointOf(mountain, id);
+    return [40 + p.x * (S - 80), 40 + p.y * (S - 80)] as const;
+  };
+  let g = '';
+  for (const b of mountain.bcs) {
+    if (bcId && b.id !== bcId) continue;
+    for (const r of b.routes) {
+      const pts = r.keys.map((k) => P(k).join(',')).join(' ');
+      g += `<polyline points="${pts}" fill="none" stroke="${COLOR[r.color] ?? 'var(--ink)'}" stroke-width="6" stroke-dasharray="18 10" stroke-linecap="round" opacity=".85"/>`;
+    }
+  }
+  const [sx, sy] = P(mountain.summit);
+  const top = pointOf(mountain, mountain.summit);
+  g += `<circle cx="${sx}" cy="${sy}" r="14" fill="var(--ink)"/><text x="${sx + 20}" y="${sy - 12}">頂上 ${top.alt}m</text>`;
+  for (const b of mountain.bcs) {
+    const [x, y] = P(b.id);
+    const on = b.id === bcId;
+    g += `<g data-bc="${b.id}" style="cursor:pointer"><rect x="${x - 16}" y="${y - 16}" width="32" height="32" rx="6" fill="${on ? 'var(--ink)' : 'var(--bg)'}" stroke="var(--ink)" stroke-width="4"/>`;
+    g += `<text x="${x + 22}" y="${y + 8}">${esc(b.name)} ${pointOf(mountain, b.id).alt}m</text></g>`;
+  }
+  return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(mountain.name)}の俯瞰図">${g}</svg>`;
+}
+
+/** P2 計画1: 山と BC */
+function bcView(): string {
+  const bcs = mountain.bcs
+    .map((b) => `<button type="button" data-bc="${b.id}" class="${plan.bc === b.id ? 'on' : ''}">${esc(b.name)}</button>`)
+    .join('');
+  let detail = '<p class="k">BC を選ぶと、作戦アドバイスが出ます。地図の四角でも選べます。</p>';
+  if (plan.bc) {
+    const i = bcInfo(mountain, plan.bc);
+    const rows = i.bc.routes
+      .map((r, k) => {
+        const e = i.routes[k]!;
+        return `<tr><td><span class="sw" style="background:${COLOR[r.color]}"></span>${esc(r.name)}</td><td>${r.diff}</td>
+          <td class="stars">${stars(r.fall)}</td><td class="stars">${stars(r.aval)}</td><td class="stars">${stars(r.wind)}</td><td class="stars">${stars(r.rock)}</td>
+          <td class="num">${e.m.toLocaleString('ja-JP')}m</td><td class="num">${e.kits.rope}</td><td class="num">${e.kits.wall}</td></tr>
+          <tr><td></td><td colspan="8" class="k">${esc(r.note)}</td></tr>`;
+      })
+      .join('');
+    detail = `<h3>作戦アドバイス</h3><p>${esc(i.bc.advice)}</p>
+      <table><tr><th>BC の標高</th><td class="num">${i.alt}m</td><th>予想の標高差</th><td class="num">${i.heightDiff}m</td></tr>
+      <tr><th>予想のルート総距離</th><td class="num">${i.routeM.toLocaleString('ja-JP')}m</td><th>作戦・登頂</th><td class="num">0回・0回</td></tr></table>
+      <h3>ルート</h3><div class="scroll"><table>
+      <tr><th>ルート</th><th>難易度</th><th>滑落</th><th>雪崩</th><th>強風</th><th>落石</th><th>距離</th><th>登攀</th><th>登壁</th></tr>${rows}</table></div>
+      <p class="k">距離と道具(セットの数)は目安です。実際の道は探査で見つけます。</p>`;
+  }
+  return `<h2>${esc(mountain.name)}(${pointOf(mountain, mountain.summit).alt}m)</h2>
+    <div class="cols"><div>${planMap(plan.bc)}</div><div><div class="bcs">${bcs}</div>${detail}
+    <div class="row"><button type="button" class="primary" data-go="month" ${plan.bc ? '' : 'disabled'}>次へ: 時期</button></div></div></div>`;
+}
+
+/** P3 計画2: 時期 */
+function monthView(): string {
+  const bs = MONTHS.map(
+    (mo) => `<button type="button" data-month="${mo}" class="${plan.month === mo ? 'on' : ''}"><b>${monthName(mo)}</b><span>${esc(MONTH_NOTE[mo]!)}</span></button>`,
+  ).join('');
+  return `<h2>時期</h2><p class="k">登る月を選びます(2月は登れません)。</p><div class="months">${bs}</div>
+    <div class="row"><button type="button" class="primary" data-go="party" ${plan.month === null ? 'disabled' : ''}>次へ: 隊員</button></div>`;
+}
+
+/** P4 計画3: 隊員 */
+function partyView(): string {
+  const head = `<tr><th>参加</th><th>名前</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th></tr>`;
+  const rows = plan.roster
+    .map((mb) => {
+      const on = plan.party.includes(mb.id);
+      return `<tr><td><input type="checkbox" data-join="${mb.id}" ${on ? 'checked' : ''} aria-label="${esc(mb.name)}を連れて行く"></td><td>${esc(mb.name)}</td>
+        ${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.highest ? `${mb.highest}m` : '—'}</td></tr>`;
+    })
+    .join('');
+  return `<h2>隊員</h2>
+    <p class="k">登録 ${plan.roster.length}/${ROSTER_MAX} 人。山に連れて行くのは ${plan.party.length}/${PARTY_MAX} 人。</p>
+    <div class="row"><button type="button" data-act="all">全員参加</button><button type="button" class="quiet" data-act="none">全員外す</button></div>
+    <div class="scroll"><table>${head}${rows}</table></div>
+    <div class="row"><button type="button" class="primary" data-go="budget" ${plan.party.length ? '' : 'disabled'}>次へ: 予算</button></div>`;
+}
+
+/** P5 計画4: 予算(S3・S4・S5・S6・S7) */
+function budgetView(): string {
+  const b = budget(plan);
+  const n = plan.party.length;
+  const items = ITEMS.map((k) => {
+    const it = ITEM[k];
+    const q = plan.buy[k];
+    return `<tr><td>${it.name}</td><td class="num">${yen(it.price)}</td><td class="num">${it.kg}kg</td>
+      <td><span class="qty"><button type="button" class="small" data-buy="${k}" data-d="-10">−10</button><button type="button" class="small" data-buy="${k}" data-d="-1">−</button>
+      <input type="number" min="0" step="1" value="${q}" data-set="${k}" aria-label="${it.name}の数">
+      <button type="button" class="small" data-buy="${k}" data-d="1">＋</button><button type="button" class="small" data-buy="${k}" data-d="10">＋10</button></span></td>
+      <td class="num">${yen(q * it.price)}</td></tr>`;
+  }).join('');
+  const probs = startProblems(plan);
+  return `<h2>予算</h2>
+    <div class="cols"><div class="box"><h3>収入</h3><table>
+      <tr><td>隊員積立金(${n}人)</td><td class="num">${yen(b.fund)}</td></tr>
+      <tr><td>協賛金</td><td class="num">${yen(b.sponsor)}</td></tr>
+      <tr><td>繰越し金</td><td class="num">${yen(b.carry)}</td></tr>
+      <tr><th>計</th><th class="num">${yen(b.income)}</th></tr></table>
+      <h3>支出</h3><table>
+      <tr><td>登山料</td><td class="num">${yen(b.fee)}</td></tr>
+      <tr><td>渡航費用(${n}人)</td><td class="num">${yen(b.travel)}</td></tr>
+      <tr><td>物資</td><td class="num">${yen(b.goods)}</td></tr>
+      <tr><th>計</th><th class="num">${yen(b.expense)}</th></tr></table>
+      <p>残り <span class="big ${b.rest < 0 ? 'warn' : ''}">${yen(b.rest)}</span></p></div>
+    <div class="box"><p>予想作戦可能日数 <span class="big">${expectedDays(plan)}日</span></p>
+      <p class="k">食料パック1つ=10食。${n}人が1日2食で数えた日数です。</p>
+      <p>物資の重さ <b>${goodsKg(plan.buy).toLocaleString('ja-JP')}kg</b></p>
+      <div class="row"><button type="button" data-act="auto">自動設定</button></div></div></div>
+    <h3>物資</h3><div class="scroll"><table><tr><th>物資</th><th class="num">単価</th><th class="num">重さ</th><th>数</th><th class="num">金額</th></tr>${items}</table></div>
+    <p class="msg warn" role="status">${esc(msg)}</p>
+    <div class="row"><button type="button" class="primary" data-act="start" ${probs.length ? 'disabled' : ''}>この計画で出発</button>
+    ${probs.length ? `<span class="k">${probs.map(esc).join('・')}</span>` : ''}</div>`;
+}
+
+function readyView(): string {
+  const i = bcInfo(mountain, plan.bc!);
+  const names = plan.roster.filter((m) => plan.party.includes(m.id)).map((m) => esc(m.name)).join('・');
+  const goods = ITEMS.filter((k) => plan.buy[k]).map((k) => `${ITEM[k].name} ${plan.buy[k]}`).join('・');
+  return `<h2>計画が決まりました</h2><div class="box"><table class="sum">
+    <tr><th>山</th><td>${esc(mountain.name)}</td></tr><tr><th>BC</th><td>${esc(i.bc.name)}(${i.alt}m)</td></tr>
+    <tr><th>時期</th><td>${monthName(plan.month!)}</td></tr><tr><th>隊員</th><td>${plan.party.length}人(${names})</td></tr>
+    <tr><th>物資</th><td>${goods || 'なし'}(${goodsKg(plan.buy).toLocaleString('ja-JP')}kg)</td></tr>
+    <tr><th>残りのお金</th><td>${yen(budget(plan).rest)}</td></tr></table></div>
+    <p class="k">作戦の画面は作り直しの次の段階(1c)で作ります。</p>
+    <div class="row"><button type="button" class="quiet" data-go="budget">計画に戻る</button><button type="button" class="quiet" data-act="reset">最初から</button></div>`;
+}
+
+function render(): void {
+  renderSteps();
+  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, ready: readyView };
+  app.innerHTML = v[screen]();
+}
+
+function buyBy(k: Item, n: number): void {
+  const r = setBuy(plan, k, Math.max(0, n));
+  msg = r.ok ? '' : r.why;
+  render();
+}
+
+document.addEventListener('click', (e) => {
+  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-month],[data-act],[data-buy]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.go) return go(d.go as Screen);
+  if (d.bc) {
+    chooseBC(plan, d.bc);
+    return render();
+  }
+  if (d.month) {
+    chooseMonth(plan, Number(d.month));
+    return render();
+  }
+  if (d.buy) return buyBy(d.buy as Item, plan.buy[d.buy as Item] + Number(d.d));
+  switch (d.act) {
+    case 'all':
+      joinAll(plan);
+      return render();
+    case 'none':
+      plan.party = [];
+      return render();
+    case 'auto': {
+      const r = autoBuy(plan);
+      msg = r.ok ? '' : r.why;
+      return render();
+    }
+    case 'start':
+      if (!startProblems(plan).length) go('ready');
+      return;
+    case 'reset':
+      plan = createPlan(Date.now() % 100000, mountain);
+      return go('title');
+  }
+});
+document.addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.dataset.join) {
+    const r = setJoin(plan, t.dataset.join, t.checked);
+    msg = r.ok ? '' : r.why;
+    if (!r.ok) alert(r.why);
+    return render();
+  }
+  if (t.dataset.set) buyBy(t.dataset.set as Item, Math.floor(Number(t.value) || 0));
+});
+
+render();

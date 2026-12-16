@@ -1,0 +1,59 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0d1520);
+  --ink: light-dark(#13233a, #e6edf5);
+  --sub: light-dark(#5b6b7e, #9fb0c2);
+  --line: light-dark(#d9e0e8, #253445);
+  --panel: light-dark(#f5f7fa, #132031);
+  --snow: light-dark(#eef3f8, #16263a);
+  --red: light-dark(#d7263d, #ff5a6e);
+  --blue: light-dark(#1f6fd1, #5aa2ff);
+  --green: light-dark(#1d8a4e, #4cc38a);
+  --ok: light-dark(#1d8a4e, #4cc38a);
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 "Hiragino Sans", "Noto Sans JP", "Yu Gothic", system-ui, sans-serif; overflow-x: clip; }
+button { font: inherit; color: var(--ink); background: var(--bg); border: 1.5px solid var(--ink); border-radius: 8px; padding: 6px 12px; min-height: 40px; cursor: pointer; }
+button:disabled { opacity: .35; cursor: default; }
+button.on, button.primary { background: var(--ink); color: var(--bg); }
+button.quiet { border-color: var(--line); }
+button.small { min-height: 30px; padding: 2px 8px; font-size: 13px; }
+#top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+#title { font-size: 18px; }
+#steps { display: flex; gap: 6px; flex-wrap: wrap; }
+#steps button { min-height: 34px; padding: 2px 10px; font-size: 14px; }
+#app { max-width: 1100px; margin: 0 auto; padding: 14px 16px 40px; }
+h2 { font-size: 20px; margin: 0 0 4px; }
+h3 { font-size: 15px; margin: 16px 0 6px; color: var(--sub); }
+.k { color: var(--sub); font-size: 13px; margin: 0 0 8px; }
+.warn { color: var(--red); }
+.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.menu { display: grid; gap: 10px; max-width: 360px; margin: 30px auto; }
+.menu button { min-height: 52px; font-size: 17px; }
+.menu small { display: block; font-size: 12px; color: var(--sub); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+.box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.map { width: 100%; aspect-ratio: 1; border: 1px solid var(--line); border-radius: 10px; background: var(--snow); display: block; }
+.map text { paint-order: stroke; stroke: var(--snow); stroke-width: 4px; font-size: 22px; fill: var(--ink); }
+.bcs { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td, th { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { color: var(--sub); font-weight: 600; font-size: 13px; }
+.scroll { overflow-x: auto; }
+.sw { display: inline-block; width: 14px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.stars { letter-spacing: -1px; white-space: nowrap; }
+.months { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.months button { text-align: left; min-height: 70px; }
+.months button b { display: block; font-size: 17px; }
+.months button span { font-size: 13px; }
+.qty { display: flex; gap: 4px; align-items: center; }
+.qty input { width: 64px; font: inherit; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); text-align: right; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.big { font-size: 22px; font-weight: 700; }
+.msg { min-height: 1.5em; }
+th, td { white-space: nowrap; }
+td.k, td.wrap { white-space: normal; min-width: 14em; }
+@media (max-width: 560px) { .qty button[data-d="10"], .qty button[data-d="-10"] { display: none; } .qty input { width: 56px; } }
+.sum td { white-space: normal; }

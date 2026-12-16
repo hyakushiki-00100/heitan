@@ -20,6 +20,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         v2: fileURLToPath(new URL('./v2.html', import.meta.url)),
+        v4: fileURLToPath(new URL('./v4.html', import.meta.url)),
       },
     },
   },
