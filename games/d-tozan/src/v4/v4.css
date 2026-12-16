@@ -57,3 +57,26 @@ th, td { white-space: nowrap; }
 td.k, td.wrap { white-space: normal; min-width: 14em; }
 @media (max-width: 560px) { .qty button[data-d="10"], .qty button[data-d="-10"] { display: none; } .qty input { width: 56px; } }
 .sum td { white-space: normal; }
+/* 作戦の画面 */
+.op { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; }
+@media (max-width: 860px) { .op { grid-template-columns: minmax(0, 1fr); } }
+.side { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.clock { font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log { list-style: none; margin: 10px 0 0; padding: 6px 10px; font-size: 13px; max-height: 180px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.log li { padding: 2px 0; border-bottom: 1px dotted var(--line); }
+.log time { color: var(--sub); margin-right: 8px; font-variant-numeric: tabular-nums; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.ab { font-size: 13px; margin: 0 0 6px; line-height: 1.8; }
+.orders { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.mem { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.mem .k, .mem .fb { grid-column: 1 / -1; margin: 0; }
+.mem .k { font-size: 12px; }
+.fb { display: flex; flex-wrap: wrap; gap: 4px; }
+.bars { display: grid; gap: 3px; }
+.bar { display: block; height: 7px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--ok); }
+.bar.st i { background: var(--blue); }
+.bar i.low { background: var(--red); }
+.ask { border: 2px solid var(--red); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; background: var(--bg); }
+.ask p { margin: 0 0 4px; }
+.asks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-bottom: 8px; } .asks .ask { margin: 0; }

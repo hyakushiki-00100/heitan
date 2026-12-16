@@ -27,12 +27,14 @@ import {
   startProblems,
 } from '../../../../packages/core/src/tozan/plan';
 import { TITLE_MENU } from './menu';
+import { startOperation } from './run-view';
+import { startRun } from '../../../../packages/core/src/tozan/run';
 
 const mountain = m0 as unknown as TMountain;
 const app = document.getElementById('app')!;
 const stepsNav = document.getElementById('steps')!;
 
-type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget' | 'ready';
+type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget';
 const STEP_NAME: [Screen, string][] = [
   ['bc', '1 山と BC'],
   ['month', '2 時期'],
@@ -43,6 +45,8 @@ const STEP_NAME: [Screen, string][] = [
 let plan: Plan = createPlan(Date.now() % 100000, mountain);
 let screen: Screen = 'title';
 let msg = '';
+/** 作戦が始まったら、計画の画面のクリックは受けない */
+let started = false;
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const yen = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(n).toLocaleString('ja-JP')}円`;
@@ -194,22 +198,9 @@ function budgetView(): string {
     ${probs.length ? `<span class="k">${probs.map(esc).join('・')}</span>` : ''}</div>`;
 }
 
-function readyView(): string {
-  const i = bcInfo(mountain, plan.bc!);
-  const names = plan.roster.filter((m) => plan.party.includes(m.id)).map((m) => esc(m.name)).join('・');
-  const goods = ITEMS.filter((k) => plan.buy[k]).map((k) => `${ITEM[k].name} ${plan.buy[k]}`).join('・');
-  return `<h2>計画が決まりました</h2><div class="box"><table class="sum">
-    <tr><th>山</th><td>${esc(mountain.name)}</td></tr><tr><th>BC</th><td>${esc(i.bc.name)}(${i.alt}m)</td></tr>
-    <tr><th>時期</th><td>${monthName(plan.month!)}</td></tr><tr><th>隊員</th><td>${plan.party.length}人(${names})</td></tr>
-    <tr><th>物資</th><td>${goods || 'なし'}(${goodsKg(plan.buy).toLocaleString('ja-JP')}kg)</td></tr>
-    <tr><th>残りのお金</th><td>${yen(budget(plan).rest)}</td></tr></table></div>
-    <p class="k">作戦の画面は作り直しの次の段階(1c)で作ります。</p>
-    <div class="row"><button type="button" class="quiet" data-go="budget">計画に戻る</button><button type="button" class="quiet" data-act="reset">最初から</button></div>`;
-}
-
 function render(): void {
   renderSteps();
-  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, ready: readyView };
+  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView };
   app.innerHTML = v[screen]();
 }
 
@@ -220,6 +211,7 @@ function buyBy(k: Item, n: number): void {
 }
 
 document.addEventListener('click', (e) => {
+  if (started) return;
   const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-month],[data-act],[data-buy]');
   if (!t) return;
   const d = t.dataset;
@@ -246,7 +238,11 @@ document.addEventListener('click', (e) => {
       return render();
     }
     case 'start':
-      if (!startProblems(plan).length) go('ready');
+      if (startProblems(plan).length) return;
+      // 作戦へ(P6)。計画の画面の操作は止める
+      started = true;
+      stepsNav.innerHTML = '';
+      startOperation(startRun(plan, Date.now() % 100000), app, stepsNav);
       return;
     case 'reset':
       plan = createPlan(Date.now() % 100000, mountain);
@@ -254,6 +250,7 @@ document.addEventListener('click', (e) => {
   }
 });
 document.addEventListener('change', (e) => {
+  if (started) return;
   const t = e.target as HTMLInputElement;
   if (t.dataset.join) {
     const r = setJoin(plan, t.dataset.join, t.checked);

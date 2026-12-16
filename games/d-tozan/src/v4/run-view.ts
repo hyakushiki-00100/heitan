@@ -1,0 +1,250 @@
+// D 登山(作り直し)の作戦の画面(第1期 1c): 時計・地図・隊の窓・編成・命令・無線の連絡。
+// 探査(1d)・キャンプと荷揚げ(1e)・天気とアタックと撤収(1f)の画面はこの上に足す。番号は docs/d-checklist.md。
+import { type TMountain, linkId, pointOf } from '../../../../packages/core/src/tozan/map';
+import { ITEM, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
+import {
+  ANSWER_TEXT,
+  RULES,
+  type Ask,
+  type RunState,
+  STOCK_KEYS,
+  type Stock,
+  type Team,
+  answer,
+  answersFor,
+  canForm,
+  clock,
+  isDark,
+  moveGoods,
+  moveMember,
+  newTeam,
+  orderBC,
+  orderHome,
+  orderMove,
+  orderStop,
+  runUntilStop,
+  setHome,
+  setLeader,
+  speedNow,
+  team,
+  teamAbility,
+  teamMembers,
+  teamName,
+  windAt,
+} from '../../../../packages/core/src/tozan/run';
+
+const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const STOCK_NAME = (k: keyof Stock) => (k === 'meal' ? '携帯食料' : ITEM[k].name);
+/** 1刻み(10分)を進める間隔(ms) */
+const STEP_MS = 150;
+
+export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement): void {
+  const m: TMountain = s.mountain;
+  let sel: string = s.teams[0]!.id;
+  let running = false;
+  let timer = 0;
+  /** 地図で行き先を選んでいる命令 */
+  let picking: 'move' | 'home' | null = null;
+  let msg = '';
+
+  const pname = (id: string) => pointOf(m, id).name ?? `${pointOf(m, id).alt}m 地点`;
+  const known = () => new Set(s.known);
+  /** 地図に出す地点: BC と、分かっている道の両端 */
+  const shownPoints = () => {
+    const out = new Set([s.bc]);
+    const k = known();
+    for (const l of m.links) if (k.has(linkId(l))) out.add(l.a).add(l.b);
+    for (const t of s.teams) out.add(t.at);
+    return out;
+  };
+
+  function where(t: Team): string {
+    if (!t.on) return pname(t.at);
+    return `${pname(t.on.from)} → ${pname(t.on.to)} の途中`;
+  }
+  function doing(t: Team): string {
+    if (t.eating) return '食事中';
+    if (t.bivouac) return 'ビバーク';
+    if (t.order) return `${t.order.label}(${pname(t.order.to)}へ)${t.force ? '・夜も強行' : ''}`;
+    return '待機';
+  }
+
+  // ---------- 地図 ----------
+  function mapSvg(): string {
+    const S = 1000;
+    const P = (id: string) => {
+      const p = pointOf(m, id);
+      return [40 + p.x * (S - 80), 40 + p.y * (S - 80)] as const;
+    };
+    const k = known();
+    let g = '';
+    for (const l of m.links) {
+      if (!k.has(linkId(l))) continue;
+      const [x1, y1] = P(l.a);
+      const [x2, y2] = P(l.b);
+      g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>`;
+    }
+    for (const id of shownPoints()) {
+      const p = pointOf(m, id);
+      const [x, y] = P(id);
+      const camp = s.camps.includes(id);
+      g += `<g data-pt="${id}" style="cursor:${picking ? 'pointer' : 'default'}"><circle cx="${x}" cy="${y}" r="${camp ? 15 : 9}" fill="${camp ? 'var(--ink)' : 'var(--bg)'}" stroke="var(--ink)" stroke-width="4"/><circle cx="${x}" cy="${y}" r="26" fill="transparent"/>`;
+      if (p.name || camp) g += `<text x="${x + 20}" y="${y - 12}">${esc(p.name ?? '')} ${p.alt}m</text>`;
+      g += '</g>';
+    }
+    // 隊
+    for (const t of s.teams) {
+      let x: number;
+      let y: number;
+      if (t.on) {
+        const [x1, y1] = P(t.on.from);
+        const [x2, y2] = P(t.on.to);
+        const L = Math.hypot(pointOf(m, t.on.to).x - pointOf(m, t.on.from).x, pointOf(m, t.on.to).y - pointOf(m, t.on.from).y) * m.scale;
+        const f = Math.min(1, t.on.m / Math.max(1, Math.hypot(L, pointOf(m, t.on.to).alt - pointOf(m, t.on.from).alt)));
+        [x, y] = [x1 + (x2 - x1) * f, y1 + (y2 - y1) * f];
+      } else [x, y] = P(t.at);
+      const i = s.teams.filter((u) => u.at === t.at && !u.on && !t.on).indexOf(t);
+      const dx = t.on ? 0 : i * 34;
+      g += `<g data-tm="${t.id}" style="cursor:pointer"><rect x="${x - 16 + dx}" y="${y + 14}" width="32" height="28" rx="6" fill="${t.id === sel ? 'var(--red)' : 'var(--blue)'}"/><text x="${x - 9 + dx}" y="${y + 36}" style="fill:#fff;stroke:none;font-size:20px">${t.n}</text></g>`;
+    }
+    return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
+  }
+
+  // ---------- 隊の窓(S18・S208) ----------
+  function teamBox(t: Team): string {
+    const ab = teamAbility(s, t);
+    const over = t.members.length > ab.leadCap;
+    const bars = teamMembers(s, t)
+      .map((mb) => {
+        const star = mb.id === t.leader ? '★' : '';
+        const others = s.teams.filter((u) => u !== t && u.at === t.at && !u.on && canForm(u) && canForm(t));
+        const btn = canForm(t)
+          ? `${mb.id !== t.leader ? `<button type="button" class="small" data-lead="${mb.id}">リーダーに</button>` : ''}${t.members.length > 1 ? `<button type="button" class="small" data-split="${mb.id}">新しい隊へ</button>` : ''}${others.map((u) => `<button type="button" class="small" data-to="${u.id}" data-mb="${mb.id}">${teamName(u)}へ</button>`).join('')}`
+          : '';
+        return `<div class="mem"><b>${star}${esc(mb.name)}</b>
+          <span class="bars"><span class="bar" title="体力 ${Math.round(mb.life)}"><i style="width:${mb.life}%" class="${mb.life < 30 ? 'low' : ''}"></i></span>
+          <span class="bar st" title="持久力 ${Math.round(mb.stamina)}"><i style="width:${mb.stamina}%" class="${mb.stamina < 20 ? 'low' : ''}"></i></span></span>
+          <span class="k">${STATS.map((k) => `${STAT_NAME[k]}${mb.stats[k]}`).join(' ')}</span><span class="fb">${btn}</span></div>`;
+      })
+      .join('');
+    const here = s.stock[t.at];
+    const goodsRows = STOCK_KEYS.filter((k) => t.goods[k] || (!t.on && here?.[k]))
+      .map(
+        (k) => `<tr><td>${STOCK_NAME(k)}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td>
+        <td>${canForm(t) ? `<button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] ? '' : 'disabled'}>置く</button><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button>` : ''}</td></tr>`,
+      )
+      .join('');
+    const busy = !canForm(t);
+    return `<h2>${teamName(t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
+      <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・帰還先 ${esc(pname(t.home))}</p>
+      <p class="ab">速度 <b class="${ab.speedLoaded < RULES.speedWarn ? 'warn' : ''}">${ab.speedLoaded}</b>${t.order ? `<span class="k">(いま ${Math.round(speedNow(s, t))}m/時)</span>` : ''} 登壁 <b>${ab.wall}</b> 探査 <b>${ab.scout}</b> 回避 <b>${ab.dodge}</b>
+      運搬 <b>${ab.cap}</b>kg 総荷重量 <b class="${ab.load > ab.cap ? 'warn' : ''}">${Math.round(ab.load)}</b>kg</p>
+      ${ab.speedLoaded < RULES.speedWarn ? `<p class="warn">速度が${RULES.speedWarn}を切っています。荷を減らすと速くなります。</p>` : ''}
+      ${over ? `<p class="warn">人数が統率の上限(${ab.leadCap}人)を超えています。編成で隊を分けないと動けません。</p>` : ''}
+      <h3>命令</h3><div class="orders">
+        <button type="button" data-o="move" class="${picking === 'move' ? 'on' : ''}">移動…</button>
+        <button type="button" data-o="home">帰還</button>
+        <button type="button" data-o="bc">BC帰還</button>
+        <button type="button" data-o="stop" ${t.order ? '' : 'disabled'}>停止</button>
+        <button type="button" data-o="sethome" class="${picking === 'home' ? 'on' : ''}">帰還先変更…</button>
+        <button type="button" disabled title="1d で作る">探査…</button>
+        <button type="button" disabled title="1d で作る">工作…</button>
+        <button type="button" disabled title="1e で作る">運搬…</button>
+        <button type="button" disabled title="1e で作る">キャンプ…</button>
+        <button type="button" disabled title="1f で作る">アタック</button>
+      </div>
+      ${picking ? `<p class="k">地図で地点を選んでください(分かっている道でつながった地点だけ)。<button type="button" class="small quiet" data-o="cancel">やめる</button></p>` : ''}
+      <h3>隊員 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>${bars}
+      <h3>物資</h3>${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
+  }
+
+  // ---------- 連絡(S23・S25・S26) ----------
+  function askBox(a: Ask, i: number): string {
+    const t = a.team ? team(s, a.team) : undefined;
+    const text =
+      a.kind === 'morning'
+        ? `朝になりました。${s.windDay.length ? '' : '(天気予報は 1f で作る)'}`
+        : a.kind === 'dusk'
+          ? `${t ? teamName(t) : ''}「今日はもう遅いので撤退したい」`
+          : `${t ? teamName(t) : ''}「暗くなったのでビバークする」`;
+    return `<div class="ask"><p><b>無線</b> ${esc(text)}</p><div class="row">${answersFor(a.kind)
+      .map((x) => `<button type="button" data-ans="${i}" data-a="${x}">${ANSWER_TEXT[x]}</button>`)
+      .join('')}</div></div>`;
+  }
+
+  function render(): void {
+    const t = team(s, sel) ?? s.teams[0]!;
+    sel = t.id;
+    top.innerHTML = `<span class="clock">${clock(s)}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s</span>
+      <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>`;
+    const tabs = s.teams.map((u) => `<button type="button" data-tm="${u.id}" class="${u.id === sel ? 'on' : 'quiet'}">${teamName(u)}</button>`).join('');
+    const logs = s.log
+      .slice(-60)
+      .reverse()
+      .map((l) => `<li><time>${clockAt(l.min)}</time>${esc(l.text)}</li>`)
+      .join('');
+    app.innerHTML = `${s.asks.length ? `<div class="asks">${s.asks.map(askBox).join('')}</div>` : ''}<div class="op"><div>${mapSvg()}<ol class="log">${logs}</ol></div>
+      <div class="side"><div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${teamBox(t)}</div></div>`;
+  }
+  function clockAt(min: number): string {
+    const keep = s.min;
+    s.min = min;
+    const c = clock(s);
+    s.min = keep;
+    return c.replace(/^\d+月/, '');
+  }
+
+  function stop(): void {
+    running = false;
+    clearInterval(timer);
+  }
+  function step(): void {
+    const n = runUntilStop(s, 1);
+    if (!n || s.asks.length) stop();
+    render();
+  }
+
+  function act(r: { ok: boolean; why?: string }): void {
+    msg = r.ok ? '' : (r.why ?? '');
+  }
+
+  app.onclick = top.onclick = (e) => {
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g]');
+    if (!el) return;
+    const d = el.dataset;
+    const t = team(s, sel)!;
+    msg = '';
+    if (d.run) {
+      if (running) stop();
+      else if (!s.asks.length) {
+        running = true;
+        timer = window.setInterval(step, STEP_MS);
+      }
+    } else if (d.tm) {
+      sel = d.tm;
+      picking = null;
+    } else if (d.pt && picking) {
+      act(picking === 'move' ? orderMove(s, t.id, d.pt) : setHome(s, t.id, d.pt));
+      picking = null;
+    } else if (d.o) {
+      if (d.o === 'move' || d.o === 'sethome') picking = picking === (d.o === 'move' ? 'move' : 'home') ? null : d.o === 'move' ? 'move' : 'home';
+      else if (d.o === 'cancel') picking = null;
+      else if (d.o === 'home') act(orderHome(s, t.id));
+      else if (d.o === 'bc') act(orderBC(s, t.id));
+      else if (d.o === 'stop') act(orderStop(s, t.id));
+    } else if (d.ans !== undefined && d.a) {
+      act(answer(s, Number(d.ans), d.a as Parameters<typeof answer>[2]));
+    } else if (d.lead) act(setLeader(s, t.id, d.lead));
+    else if (d.split) {
+      const r = newTeam(s, t.id, [d.split]);
+      act(r);
+    } else if (d.to && d.mb) act(moveMember(s, d.mb, d.to));
+    else if (d.g && d.n) act(moveGoods(s, t.id, 'here', d.g as keyof Stock, Number(d.n)));
+    render();
+  };
+
+  // 自動確認(スクリーンショットのスクリプト)から状態を見られるようにする
+  (window as unknown as { __tozan?: { s: RunState; render: () => void } }).__tozan = { s, render };
+  render();
+}
+
