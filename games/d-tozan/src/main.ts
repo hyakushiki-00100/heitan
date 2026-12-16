@@ -14,7 +14,8 @@ import {
   MEALS_PER_PACK,
   budgetX,
   darkAt,
-  orderOpen,
+  leadCap,
+  teamLeadCap,
   setMonthX,
   X_ITEM_KG,
   X_ITEM_NAME,
@@ -93,7 +94,6 @@ let sel: { kind: 'team' | 'node'; id: string } = { kind: 'team', id: 't1' };
 let target: { kind: 'scout' | 'work' | 'move' | 'collect'; team: string } | null = null;
 let running = false;
 let speed = 1;
-let split = new Set<string>();
 let lastLog = 0;
 let hint = '';
 
@@ -107,7 +107,7 @@ function showPlan(): void {
   $('sheet-box').innerHTML = `
     <h1>${esc(s.mountain.name)}(${node(s, 'S').alt}m)へ</h1>
     <p>隊員${s.members.length}人で、シーズン${s.mountain.days}日のうちに頂上を目指し、<b>全員と荷物をBCまで下ろして撤収</b>します(撤収は全隊がBCにいるときだけ)。山に残したテント・道具・物資はゴミになり、<b>来年の協賛金が減ります</b>(評価も下がる)。</p>
-    <p class="k">進め方: 食料パックを開けて携帯食料を作る → 隊を分ける → 探査で道を見つける → 道を確定する → 道具で工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
+    <p class="k">進め方: 隊を分ける → 探査で道を見つける → 道を確定する → 道具で工作する → テントを張ってキャンプを作る → 荷を上げる → 頂上までルートが確定したらアタック。時間は「進める」で流れ、報告が来ると止まります。</p>
     ${saved ? `<p><button id="resume" class="primary" type="button">続きから(${dayOf(saved.min)}日目)</button></p>` : ''}
     <h3>時期</h3>
     <p><select id="month" aria-label="登る月">${X_MONTHS.map((m) => `<option value="${m}" ${m === s.month ? 'selected' : ''}>${m}月</option>`).join('')}</select> <span class="k">${esc(X_MONTH_NOTE[s.month] ?? '')}</span></p>
@@ -118,7 +118,7 @@ function showPlan(): void {
     <h3>買い物</h3>
     <div class="buy">${X_BUY_ITEMS.map((k) => `<span>${X_ITEM_NAME[k]}<span class="k"> ${X_ITEM_KG[k]}kg・${yen(X_ITEM_PRICE[k])}${k === 'pack' ? `・${MEALS_PER_PACK}食分` : k === 'rope' || k === 'wall' ? `・${KIT_M}m分` : ''}</span></span><button class="small" data-b="${k}" data-d="-${step(k)}" type="button">−</button><span class="n">${buy[k]}</span><button class="small" data-b="${k}" data-d="${step(k)}" type="button">+</button>`).join('')}</div>
     <p>合計 <b class="${cost > s.money ? 'warn' : ''}">${yen(cost)}</b> / ${yen(s.money)}・重さ ${kg}kg <button id="sug" class="small quiet" type="button">自動設定</button></p>
-    <p class="k">食事は1日2回(5時台と18時台)。携帯食料を持っている隊だけが、その場で食べます(テントで待機中ならキャンプの携帯食料から)。携帯食料は食料パックを開けて作り、パック1つで${MEALS_PER_PACK}個。テントは1張${TENT_CAP}人。工作は、岩壁・雪壁などの壁は登壁セット、それ以外は登攀セットを使い、1セットで${KIT_M}m進みます。整地セット・酸素ボンベは、この試作ではまだ使えません(運ぶだけ)。</p>
+    <p class="k">食事は1日2回(5時台と18時台)。携帯食料を持っている隊だけが、その場で食べます(テントで待機中ならキャンプの携帯食料から)。食料パック1つは${MEALS_PER_PACK}食分。パックから食べる仕組みは手本の形を確認中で、この版ではまだ入っていません。テントは1張${TENT_CAP}人。工作は、岩壁・雪壁などの壁は登壁セット、それ以外は登攀セットを使い、1セットで${KIT_M}m進みます。整地セット・酸素ボンベは、この試作ではまだ使えません(運ぶだけ)。</p>
     <p><button id="go" class="primary" type="button" ${cost > s.money ? 'disabled' : ''}>BCへ出発</button></p>`;
   $('sheet').hidden = false;
   document.querySelectorAll<HTMLButtonElement>('[data-b]').forEach((b) =>
@@ -422,11 +422,11 @@ function teamPanel(t: XTeam): string {
   const ns = t.at ? s.nodes[t.at]! : null;
   const btn = (id: string, label: string, on: boolean) => `<button class="small" data-o="${id}" type="button" ${on ? '' : 'disabled'}>${label}</button>`;
   return `
-    <h2>${teamName(t)}<span class="k">(${ms.length}人・帰還先 ${esc(node(s, t.home).base ? 'BC' : node(s, t.home).name)})</span></h2>
+    <h2>${teamName(t)}<span class="k">(${ms.length}人 / 統率で${teamLeadCap(s, t)}人まで・帰還先 ${esc(node(s, t.home).base ? 'BC' : node(s, t.home).name)})</span></h2>
     <p class="k">${esc(where(t))}・<b>${esc(t.doing)}</b></p>
     ${ms
       .map(
-        (m) => `<div class="mem"><span>${m.id === t.leader ? '★' : idle ? `<input type="checkbox" data-split="${m.id}" ${split.has(m.id) ? 'checked' : ''} aria-label="${esc(m.name)}を選ぶ">` : ''}</span><span>${esc(m.name)}${m.summit ? ' 🏔' : ''}</span>${hpBar(m.hp)}<span class="st">満腹${Math.round(m.full)} ${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</span></div>`,
+        (m) => `<div class="mem"><span>${m.id === t.leader ? '★' : ''}</span><span>${esc(m.name)}${m.summit ? ' 🏔' : ''}</span>${hpBar(m.hp)}<span class="st">満腹${Math.round(m.full)} ${STATS.map((k) => `${X_STAT_NAME[k]}${m.stats[k]}`).join(' ')}</span></div>`,
       )
       .join('')}
     <h3>荷物 <span class="kg ${kg > cap ? 'warn' : ''}">${kg} / ${cap}kg</span></h3>
@@ -445,8 +445,6 @@ function teamPanel(t: XTeam): string {
       ${btn('attack', 'アタック', idle && summitRouteReady(s))}
       ${btn('home', '帰還先にする', idle && t.at !== t.home && (!!ns && (ns.tents > 0 || node(s, t.at!).base === true)))}
       ${btn('stop', '止める', t.order !== null && !tied)}
-      ${btn('open-load', '荷のパックを開ける', idle && t.load.pack > 0)}
-      ${btn('open-node', 'ここのパックを開ける', idle && (ns?.stock.pack ?? 0) > 0)}
     </div>
     ${
       idle && ns
@@ -460,11 +458,20 @@ function teamPanel(t: XTeam): string {
         <button class="small" data-x="${k}" data-d="5" type="button" ${ns.stock[k] ? '' : 'disabled'}>▶5</button></td><td>${t.load[k]}</td></tr>`,
       ).join('')}</table>
       <h3>編成</h3>
-      <div class="orders">
-        <button class="small" data-o="split" type="button" ${split.size > 0 && split.size < ms.length ? '' : 'disabled'}>選んだ${split.size}人で新しい隊</button>
-        ${others.map((o) => `<button class="small" data-merge="${o.id}" type="button">${teamName(o)}に合流</button>`).join('')}
-      </div>
-      <p class="k">☑で隊員を選んで新しい隊を作れます。リーダー(★)を変えるには、名前の左の☑を1人だけ選んで <button class="small quiet" data-o="leader" type="button" ${split.size === 1 ? '' : 'disabled'}>リーダーにする</button></p>`
+      <p class="k">同じ地点で止まっている隊どうしで、隊員を移せます。人数はリーダー(★)の統率で決まる上限まで。</p>
+      <table class="xfer">${ms
+        .map((m) => {
+          const tos = others.map((o) => {
+            const full = o.members.length + 1 > teamLeadCap(s, o);
+            return `<button class="small" data-fm="${m.id}" data-to="${o.id}" type="button" ${full ? 'disabled' : ''} title="${teamName(o)} ${o.members.length}/${teamLeadCap(s, o)}人">${teamName(o)}へ${full ? '(満員)' : ''}</button>`;
+          });
+          const leadOk = m.id !== t.leader && leadCap(m) >= ms.length;
+          return `<tr><td>${m.id === t.leader ? '★' : ''}${esc(m.name)}<span class="k"> 統率${m.stats.lead}(${leadCap(m)}人)</span></td><td>
+            <button class="small" data-lead="${m.id}" type="button" ${leadOk ? '' : 'disabled'}>リーダーに</button>
+            <button class="small" data-fm="${m.id}" data-to="new" type="button" ${ms.length > 1 ? '' : 'disabled'}>新しい隊へ</button>
+            ${tos.join(' ')}</td></tr>`;
+        })
+        .join('')}</table>`
         : ''
     }`;
 }
@@ -504,18 +511,9 @@ function renderSide(): void {
 $('side').addEventListener('click', (ev) => {
   const el = ev.target as HTMLElement;
   const b = el.closest('button');
-  const cb = el.closest('input[data-split]') as HTMLInputElement | null;
-  if (cb) {
-    const id = cb.dataset.split!;
-    if (cb.checked) split.add(id);
-    else split.delete(id);
-    render();
-    return;
-  }
   if (!b) return;
   if (b.dataset.selt) {
     sel = { kind: 'team', id: b.dataset.selt };
-    split = new Set();
     target = null;
   } else if (b.dataset.confirm) {
     const r = confirmEdge(s, b.dataset.confirm);
@@ -535,10 +533,19 @@ $('side').addEventListener('click', (ev) => {
   } else if (b.dataset.ans) {
     const r = answerDusk(s, sel.id, b.dataset.ans as XDuskChoice);
     if (!r.ok) alertHint(r.error!);
-  } else if (b.dataset.merge) {
+  } else if (b.dataset.fm) {
     const t = team(s, sel.id)!;
-    for (const id of [...t.members]) moveMember(s, id, b.dataset.merge);
-    sel = { kind: 'team', id: b.dataset.merge };
+    if (b.dataset.to === 'new') {
+      const r = newTeam(s, t.id, [b.dataset.fm]);
+      alertHint(r.ok ? `${teamName(r.team!)}を作った` : r.error!);
+    } else {
+      const r = moveMember(s, b.dataset.fm, b.dataset.to!);
+      alertHint(r.ok ? '' : r.error!);
+      if (r.ok && !s.teams.includes(t)) sel = { kind: 'team', id: b.dataset.to! };
+    }
+  } else if (b.dataset.lead) {
+    const r = setLeader(s, sel.id, b.dataset.lead);
+    alertHint(r.ok ? '' : r.error!);
   } else if (b.dataset.o) {
     order(b.dataset.o);
     return;
@@ -563,18 +570,7 @@ function order(o: string): void {
   else if (o === 'strike') r = orderStrike(s, t.id);
   else if (o === 'attack') r = orderAttack(s, t.id);
   else if (o === 'stop') orderStop(s, t.id);
-  else if (o === 'open-load') r = orderOpen(s, t.id, 'load');
-  else if (o === 'open-node') r = orderOpen(s, t.id, 'node');
   else if (o === 'home') setHome(s, t.id);
-  else if (o === 'split') {
-    const res = newTeam(s, t.id, [...split]);
-    r = res;
-    if (res.ok) sel = { kind: 'team', id: res.team!.id };
-    split = new Set();
-  } else if (o === 'leader') {
-    setLeader(s, t.id, [...split][0]!);
-    split = new Set();
-  }
   alertHint(r.ok ? '' : r.error!);
   render();
 }

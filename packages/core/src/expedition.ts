@@ -524,11 +524,11 @@ export function startExpedition(s: XState, buy: XStock): { ok: boolean; error?: 
   s.nodes.BC!.seen = true;
   s.nodes.BC!.visited = true;
   reveal(s, 'BC');
-  s.teams = [{ id: 't1', n: 1, leader: s.members[0]!.id, members: s.members.map((m) => m.id), load: emptyX(), at: 'BC', pos: null, order: null, home: 'BC', busy: 0, doing: '待機' }];
+  s.teams = [{ id: 't1', n: 1, leader: bestLeader(s, s.members.map((m) => m.id)), members: s.members.map((m) => m.id), load: emptyX(), at: 'BC', pos: null, order: null, home: 'BC', busy: 0, doing: '待機' }];
   s.nextTeam = 2;
   s.phase = 'run';
   s.journal.push({ day: 1, text: `BC設営(${node(s, 'BC').alt}m)・登山開始` });
-  say(s, `${s.mountain.name}のBCに着いた(${s.month}月)。食料パックを開けて携帯食料を作り、隊を分けて探査に出そう`, undefined, true);
+  say(s, `${s.mountain.name}のBCに着いた(${s.month}月)。隊を分けて探査に出そう`, undefined, true);
   return { ok: true };
 }
 
@@ -544,40 +544,65 @@ function reveal(s: XState, nid: string): void {
 export const xTied = (t: XTeam): boolean => t.busy > 0 && (t.order?.kind === 'pitch' || t.order?.kind === 'strike' || t.order?.kind === 'open');
 const idle = (t: XTeam): boolean => t.at !== null && t.order === null && !xTied(t);
 
+/**
+ * 統率で決まる、率いられる人数の上限(手本: 隊の画面に「人数/上限」が出る。上限を超える人数の隊は編成できない。2026-12-16 ユーザー確認)。
+ * 式は仮(手本の式はわからない): 統率25で4人、65で8人
+ */
+export const leadCap = (m: XMember): number => 2 + Math.floor(m.stats.lead / 10);
+export const teamLeadCap = (s: XState, t: XTeam): number => leadCap(member(s, t.leader));
+/** 編成できる隊: 地点にいて、命令を実行していない(移動中・作業中は編成できない。2026-12-16 ユーザー確認) */
+export const canForm = (t: XTeam): boolean => idle(t);
+/** いちばん統率の高い隊員 */
+const bestLeader = (s: XState, ids: string[]): string => ids.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
+
+/** 隊員を抜き出して新しい隊を作る。リーダーは抜き出した中で統率がいちばん高い人(後で変えられる) */
 export function newTeam(s: XState, fromTeam: string, memberIds: string[]): { ok: boolean; error?: string; team?: XTeam } {
   const src = team(s, fromTeam);
-  if (!src || !idle(src)) return { ok: false, error: '止まっている隊からだけ分けられる' };
+  if (!src || !canForm(src)) return { ok: false, error: '移動中・作業中の隊は編成できない' };
   if (!memberIds.length || memberIds.some((id) => !src.members.includes(id))) return { ok: false, error: '隊員の指定が正しくない' };
-  if (memberIds.length >= src.members.length) return { ok: false, error: '元の隊に1人は残す' };
-  const t: XTeam = { id: `t${s.nextTeam}`, n: s.nextTeam, leader: memberIds[0]!, members: [...memberIds], load: emptyX(), at: src.at, pos: null, order: null, home: src.home, busy: 0, doing: '待機' };
+  if (memberIds.length >= src.members.length) return { ok: false, error: '全員を抜くと元の隊と同じになる' };
+  const leader = bestLeader(s, memberIds);
+  if (memberIds.length > leadCap(member(s, leader))) return { ok: false, error: `統率が足りない(${member(s, leader).name}が率いられるのは${leadCap(member(s, leader))}人まで)` };
+  const t: XTeam = { id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...memberIds], load: emptyX(), at: src.at, pos: null, order: null, home: src.home, busy: 0, doing: '待機' };
   s.nextTeam++;
   src.members = src.members.filter((id) => !memberIds.includes(id));
-  if (!src.members.includes(src.leader)) src.leader = src.members[0]!;
+  if (!src.members.includes(src.leader)) src.leader = bestLeader(s, src.members);
   for (const id of memberIds) member(s, id).team = t.id;
   s.teams.push(t);
   return { ok: true, team: t };
 }
 
-/** 隊員を同じ地点にいる別の隊へ移す。空になった隊は荷を地点に置いて解散 */
+/**
+ * 隊員を、同じ地点で止まっている別の隊へ移す(キャンプでも、キャンプでない地点でもよい)。
+ * 移す先の隊が統率の上限に達していたら移せない。最後の1人を移すと元の隊はなくなり、荷は移す先の隊へ
+ */
 export function moveMember(s: XState, memberId: string, toTeam: string): { ok: boolean; error?: string } {
   const m = member(s, memberId);
   const src = team(s, m.team);
   const dst = team(s, toTeam);
   if (!src || !dst || src === dst) return { ok: false, error: '隊の指定が正しくない' };
-  if (!idle(src) || !idle(dst) || src.at !== dst.at) return { ok: false, error: '同じ地点で止まっている隊どうしだけ' };
+  if (!canForm(src) || !canForm(dst)) return { ok: false, error: '移動中・作業中の隊は編成できない' };
+  if (src.at !== dst.at) return { ok: false, error: '同じ地点にいる隊どうしだけ' };
+  if (dst.members.length + 1 > teamLeadCap(s, dst)) return { ok: false, error: `${teamName(dst)}は統率の上限(${teamLeadCap(s, dst)}人)に達している` };
   src.members = src.members.filter((id) => id !== memberId);
   dst.members.push(memberId);
   m.team = dst.id;
   if (!src.members.length) {
     addStock(dst.load, src.load);
     s.teams = s.teams.filter((t) => t !== src);
-  } else if (src.leader === memberId) src.leader = src.members[0]!;
+  } else if (src.leader === memberId) src.leader = bestLeader(s, src.members);
   return { ok: true };
 }
 
-export function setLeader(s: XState, teamId: string, memberId: string): void {
+/** リーダーを変える。新しいリーダーの統率で今の人数を率いられないと変えられない */
+export function setLeader(s: XState, teamId: string, memberId: string): { ok: boolean; error?: string } {
   const t = team(s, teamId);
-  if (t && t.members.includes(memberId)) t.leader = memberId;
+  if (!t || !t.members.includes(memberId)) return { ok: false, error: '隊員の指定が正しくない' };
+  if (!canForm(t)) return { ok: false, error: '移動中・作業中の隊は編成できない' };
+  const m = member(s, memberId);
+  if (leadCap(m) < t.members.length) return { ok: false, error: `${m.name}の統率では${leadCap(m)}人までしか率いられない` };
+  t.leader = memberId;
+  return { ok: true };
 }
 
 function addStock(to: XStock, from: XStock): void {

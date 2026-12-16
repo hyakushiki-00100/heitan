@@ -6,6 +6,10 @@ import {
   edgeHours,
   finishX,
   newTeam,
+  moveMember,
+  setLeader,
+  leadCap,
+  orderMove,
   orderScout,
   answerDusk,
   budgetX,
@@ -189,5 +193,36 @@ describe('D 登山 v3a', () => {
     // 手本の数値に合わせた段階1では、素朴なボットは頂上に届かない(2026-12-15。地図を作り直す段階2で見直す)。
     // ここでは「最後まで遊べて、撤収でき、帳簿が合う」ことだけを確かめ、登頂数は報告する
     expect(careful.filter((r) => r.garbageKg === 0).length).toBeGreaterThan(careful.length / 2);
+  });
+
+  it('編成: 統率の上限・同じ地点・止まっている隊だけ(2026-12-16 ユーザー確認)', () => {
+    const s = createExpedition(3);
+    startExpedition(s, suggestBuyX(s));
+    const t1 = s.teams[0]!;
+    // 最初は全員で1隊、リーダーは統率がいちばん高い人
+    expect(t1.members.length).toBe(s.members.length);
+    expect(Math.max(...s.members.map((m) => m.stats.lead))).toBe(s.members.find((m) => m.id === t1.leader)!.stats.lead);
+    // 1人で新しい隊を作り、統率の上限まで移せる。上限を超えると移せない
+    const ids = t1.members.filter((id) => id !== t1.leader);
+    const r = newTeam(s, t1.id, [ids[0]!]);
+    expect(r.ok).toBe(true);
+    const t2 = r.team!;
+    const cap = leadCap(s.members.find((m) => m.id === t2.leader)!);
+    let moved = 1;
+    for (const id of ids.slice(1)) {
+      const ok = moveMember(s, id, t2.id).ok;
+      if (moved < cap) {
+        expect(ok).toBe(true);
+        moved++;
+      } else expect(ok).toBe(false);
+    }
+    expect(t2.members.length).toBeLessThanOrEqual(cap);
+    // 統率の足りない人はリーダーにできない
+    const weak = t2.members.find((id) => leadCap(s.members.find((m) => m.id === id)!) < t2.members.length);
+    if (weak) expect(setLeader(s, t2.id, weak).ok).toBe(false);
+    // 移動中の隊は編成できない
+    const to = s.mountain.edges.find((e) => e.a === 'BC' || e.b === 'BC')!;
+    orderMove(s, t2.id, to.a === 'BC' ? to.b : to.a);
+    if (t2.order) expect(moveMember(s, t1.leader, t2.id).ok).toBe(false);
   });
 });
