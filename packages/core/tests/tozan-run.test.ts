@@ -48,6 +48,8 @@ function setup(month = 6, seed = 1): RunState {
   // 天気の影響を外す(天気は tozan-weather.test.ts で確かめる)
   s.weather = [];
   for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
+  RULES.illRate = 0; // 体調不良・凍傷の影響を外す(tozan-body.test.ts で確かめる)
+  RULES.fbRate = 0;
   s.windDay = [];
   return s;
 }
@@ -509,7 +511,11 @@ describe('1日の流れ', () => {
     runUntilStop(s, 6);
     expect(member(s, id).stamina).toBeCloseTo(100 + RULES.staminaWalk, 5);
     member(s, id).stamina = 0;
-    runUntilStop(s, 6);
+    // 持久力が尽きると「疲れ切っている(疲労)」と知らせてくる(S153)
+    expect(runUntilStop(s, 6)).toBe(1);
+    expect(s.asks[0]!.text).toMatch(/疲労/);
+    answer(s, 0, 'ok');
+    runUntilStop(s, 5);
     expect(member(s, id).life).toBeCloseTo(100 + RULES.lifeExhausted, 5);
     orderStop(s, t.id);
     runUntilStop(s, 6);

@@ -45,6 +45,8 @@ function setup(seed = 1): RunState {
   const s = startRun(p, seed);
   s.weather = [];
   s.windDay = [];
+  RULES.illRate = 0; // 体調不良・凍傷の影響を外す(tozan-body.test.ts で確かめる)
+  RULES.fbRate = 0;
   answer(s, 0, 'go');
   s.known.push(...shortest(m, 'BCS', 'SUM')!.map(linkId));
   return s;
@@ -171,12 +173,12 @@ describe('高度障害', () => {
     expect(orderMove(s, t.id, up[6]!).ok).toBe(true);
     const mb = member(s, t.members[0]!);
     mb.acc = 0;
-    let n = 0;
-    while (mb.ams === 0 && n++ < 500) {
-      if (s.asks.length && s.asks[0]!.kind !== 'ams') answer(s, 0, answersFor(s.asks[0]!.kind, s.asks[0])[0]!);
-      else if (!s.asks.length) tick(s);
-    }
-    const a = s.asks.find((x) => x.kind === 'ams')!;
+    const keep = RULES.amsRate;
+    RULES.amsRate = 1e6; // 次の刻みで確実にかかる
+    tick(s);
+    RULES.amsRate = keep;
+    expect(mb.ams).toBe(1);
+    const a = s.asks.find((x) => x.kind === 'ams' && x.member === mb.id)!;
     expect(a.text).toMatch(/軽い高度障害/);
     expect(answersFor('ams')).toEqual(['amshome', 'amsrest', 'amsgo']);
     expect(t.order).not.toBeNull();

@@ -40,6 +40,8 @@ function setup(seed = 1): RunState {
   s.windDay = Array(60).fill(0);
   s.weather = []; // 天気の影響を外す(天気は tozan-weather.test.ts で確かめる)
   for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
+  RULES.illRate = 0; // 体調不良・凍傷の影響を外す(tozan-body.test.ts で確かめる)
+  RULES.fbRate = 0;
   answer(s, 0, 'go');
   return s;
 }

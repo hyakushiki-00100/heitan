@@ -69,8 +69,8 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .ab { font-size: 13px; margin: 0 0 6px; line-height: 1.8; }
 .orders { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
 .mem { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 2px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
-.mem .k, .mem .fb, .mem .ill { grid-column: 1 / -1; margin: 0; }
-.mem .ill { justify-self: start; }
+.mem .k, .mem .fb, .mem .ills { grid-column: 1 / -1; margin: 0; }
+.ills { display: flex; flex-wrap: wrap; gap: 4px; }
 .mem .k { font-size: 12px; }
 .fb { display: flex; flex-wrap: wrap; gap: 4px; }
 .bars { display: grid; gap: 3px; }
@@ -99,7 +99,7 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .result { max-width: 720px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
 .journal { margin: 0; padding-left: 1.2em; font-size: 14px; line-height: 1.7; }
 /* 障害の重さ(2a): 自作の配色 */
-.ill { display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 700; padding: 0 6px; border-radius: 4px; margin-left: 4px; }
+.ill { display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 700; padding: 0 6px; border-radius: 4px; }
 .ill1 { background: #fff3c4; color: #6b5200; }
 .ill2 { background: #ffd8b0; color: #7a3300; }
 .ill3 { background: #c62828; color: #fff; }

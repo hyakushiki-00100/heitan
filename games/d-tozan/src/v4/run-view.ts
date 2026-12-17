@@ -53,6 +53,8 @@ import {
   weatherNow,
   withdraw,
   isDown,
+  ailments,
+  eff,
   oxyBottles,
   stopOxygen,
   useOxygen,
@@ -202,8 +204,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         return `<div class="mem"><b>${star}${esc(mb.name)}</b>
           <span class="bars"><span class="bar" title="体力 ${Math.round(mb.life)}"><i style="width:${mb.life}%" class="${mb.life < 30 ? 'low' : ''}"></i></span>
           <span class="bar st" title="持久力 ${Math.round(mb.stamina)}"><i style="width:${mb.stamina}%" class="${mb.stamina < 20 ? 'low' : ''}"></i></span></span>
-          ${mb.ams ? `<span class="ill ill${mb.ams}">${isDown(mb) ? '意識なし・' : ''}高度障害 ${['', '軽度', '中度', '重度'][mb.ams]}</span>` : ''}
-          <span class="k">満腹度 <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> 士気 <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b> 睡眠 <b class="${mb.sleep < RULES.sleepLow ? 'warn' : ''}">${Math.round(mb.sleep)}</b> 順応 <b>${Math.round(mb.acc)}</b>m・${STATS.map((k) => `${STAT_NAME[k]}${mb.stats[k]}`).join(' ')}</span><span class="fb">${btn}</span></div>`;
+          ${ailments(mb).length ? `<span class="ills">${isDown(mb) ? '<span class="ill ill3">意識なし</span>' : ''}${ailments(mb).map((x) => `<span class="ill ill${x.lv}">${x.name}</span>`).join('')}</span>` : ''}
+          <span class="k">満腹度 <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> 士気 <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b> 睡眠 <b class="${mb.sleep < RULES.sleepLow ? 'warn' : ''}">${Math.round(mb.sleep)}</b> 順応 <b>${Math.round(mb.acc)}</b>m・${STATS.map((k) => (eff(mb, k) < mb.stats[k] ? `${STAT_NAME[k]}<b class="warn">${eff(mb, k)}</b>` : `${STAT_NAME[k]}${mb.stats[k]}`)).join(' ')}</span><span class="fb">${btn}</span></div>`;
       })
       .join('');
     const here = s.stock[t.at];
