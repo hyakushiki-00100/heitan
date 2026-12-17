@@ -167,6 +167,36 @@ describe('キャンプ', () => {
     expect(s.camps).toContain('BCS');
   });
 
+  it('S213 撤去は BC から遠いキャンプから順に。全部撤去するとただの地点に戻り、物資は置けない(U 2026-12-17)', () => {
+    const s = setup();
+    const t = crew(s);
+    knowTo(s, 'JS2');
+    for (const c of ['JS1', 'JS2']) {
+      s.camps.push(c);
+      s.tents[c] = 1;
+      s.tentKnown.push(c);
+    }
+    // C2 が残っている間は C1 の最後のテントを撤去できない
+    expect(orderTent(s, t.id, 'JS1', 1, false).ok).toBe(false);
+    s.tents.JS1 = 2;
+    expect(orderTent(s, t.id, 'JS1', 1, false).ok).toBe(true); // 1張減らすだけならできる(仮)
+    finish(s, t);
+    expect(s.tents.JS1).toBe(1);
+    // 物資が置いてあると撤去できない(仮)
+    s.stock.JS2 = { pack: 1, oxy: 0, tent: 0, rope: 0, wall: 0, level: 0, meal: 0 };
+    expect(orderTent(s, t.id, 'JS2', 1, false).ok).toBe(false);
+    s.stock.JS2.pack = 0;
+    expect(orderTent(s, t.id, 'JS2', 1, false).ok).toBe(true);
+    finish(s, t);
+    expect(s.camps).not.toContain('JS2');
+    expect(moveGoods(s, t.id, 'here', 'tent', -1).ok).toBe(false); // ただの地点には置けない
+    // C2 がなくなったので C1 を撤去できる。BC は最後
+    expect(orderTent(s, t.id, 'BCS', s.tents.BCS!, false).ok).toBe(false);
+    expect(orderTent(s, t.id, 'JS1', 1, false).ok).toBe(true);
+    finish(s, t);
+    expect(s.camps).toEqual(['BCS']);
+  });
+
   it('S78・S82 整地: 整地セットを何個使うか決める。増え方は運。上限で「これ以上の整地は不可能」と止まる。整地できない地点はやってみて分かる', () => {
     const s = setup();
     expect(levelMax(s, 'BCS')).toBe(0);
@@ -231,6 +261,10 @@ describe('運搬', () => {
     expect(orderCarry(s, t.id, 'BCS', 'JS1', 'pack', 3).ok).toBe(true);
     finish(s, t);
     expect(t.at).toBe('JS1');
+    // キャンプでない地点には置けない
+    expect(moveGoods(s, t.id, 'here', 'pack', -1).ok).toBe(false);
+    s.camps.push('JS1');
+    s.tents.JS1 = 1;
     expect(t.goods.pack).toBe(3);
     expect(s.stock.JS1?.pack ?? 0).toBe(0);
     // 置く数は編成で

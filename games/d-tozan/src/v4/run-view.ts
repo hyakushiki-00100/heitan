@@ -180,7 +180,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     const goodsRows = STOCK_KEYS.filter((k) => t.goods[k] || (!t.on && here?.[k]))
       .map(
         (k) => `<tr><td>${STOCK_NAME(k)}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td>
-        <td>${canForm(t) ? `<button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] ? '' : 'disabled'}>置く</button><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button>` : ''}</td></tr>`,
+        <td>${canForm(t) ? `<button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && s.camps.includes(t.at) ? '' : 'disabled'} title="${s.camps.includes(t.at) ? '' : '物資を置けるのはキャンプだけ'}">置く</button><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button>` : ''}</td></tr>`,
       )
       .join('');
     const busy = !canForm(t);

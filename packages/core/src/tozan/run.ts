@@ -421,6 +421,8 @@ export function moveGoods(s: RunState, teamId: string, other: string, item: keyo
   let src: Stock;
   let dst: Stock;
   if (other === 'here') {
+    // 物資を置けるのはキャンプ(テントのある地点)と BC だけ(U 2026-12-17)
+    if (n < 0 && !s.camps.includes(t.at)) return NO('物資を置けるのはキャンプだけ');
     const here = (s.stock[t.at] ??= noStock());
     // n > 0: 地点 → 隊(積む)、n < 0: 隊 → 地点(置く)
     [src, dst] = n > 0 ? [here, t.goods] : [t.goods, here];
@@ -655,7 +657,13 @@ export function orderTent(s: RunState, teamId: string, at: string, n: number, ad
     if (!s.camps.includes(at)) return NO('キャンプのある地点だけ(先にキャンプ設営)');
     if (t.goods.tent < n) return NO('持っているテントが足りない');
     if (s.tentKnown.includes(at) && (s.tents[at] ?? 0) >= tentCap(s, at)) return NO('これ以上テントを張る場所がない(整地で増やせることがある)');
-  } else if ((s.tents[at] ?? 0) < n) return NO('張ってあるテントが足りない');
+  } else {
+    if ((s.tents[at] ?? 0) < n) return NO('張ってあるテントが足りない');
+    if ((s.tents[at] ?? 0) === n) {
+      const why = cannotClose(s, at);
+      if (why) return NO(why);
+    }
+  }
   return give(s, t, { kind: 'tent', to: at, label: add ? 'テント増設' : 'テント撤去', n, left: null });
 }
 /** 整地工作(S78・S82): 整地セットを何個使うかを決める。何張増えるかはやってみないと分からない */
@@ -710,6 +718,10 @@ function jobDone(s: RunState, t: Team): void {
       s.tents[at] = (s.tents[at] ?? 0) + 1;
     } else {
       if ((s.tents[at] ?? 0) < 1) return stopJob(s, t, '撤去するテントがない');
+      if (s.tents[at] === 1) {
+        const why = cannotClose(s, at);
+        if (why) return stopJob(s, t, `最後のテントを撤去できない。${why}`);
+      }
       s.tents[at]!--;
       t.goods.tent++;
       if (s.tents[at] === 0 && at !== s.bc) closeCamp(s, at);
@@ -748,7 +760,19 @@ function report(s: RunState, t: Team, text: string): void {
   s.asks.push({ kind: 'report', team: t.id, text });
   log(s, `${teamName(t)}: 「${text}」`);
 }
-/** テントがなくなったキャンプ: キャンプでなくなる。ここを帰還先にしていた隊は BC へ(仮) */
+/**
+ * 最後のテントを撤去してよいか(U 2026-12-17)。撤去は BC から遠いキャンプから順に: この先(BC から見てここを通った先)に
+ * キャンプが残っていると撤去できない。BC は、ほかのキャンプが残っている間は最後の1張を撤去できない(仮)。
+ * テントのない地点には物資を置けないので、物資が置いてあると撤去できない(仮。先に運び出す)
+ */
+export function cannotClose(s: RunState, at: string): string | null {
+  const beyond = s.camps.filter((c) => c !== at && c !== s.bc && (at === s.bc || (knownPath(s, s.bc, c) ?? []).includes(at)));
+  if (beyond.length) return `先に、この先のキャンプ(${beyond.map((c) => ptName(s, c)).join('・')})を撤去する(撤去は BC から遠い方から)`;
+  const st = s.stock[at];
+  if (at !== s.bc && st && STOCK_KEYS.some((k) => st[k] > 0)) return '物資が置いてある。テントのない地点には物資を置けないので、先に運び出す';
+  return null;
+}
+/** テントを全部撤去したキャンプ: ただの地点に戻る(U 2026-12-17)。ここを帰還先にしていた隊は BC へ(仮) */
 function closeCamp(s: RunState, at: string): void {
   s.camps = s.camps.filter((c) => c !== at);
   for (const u of s.teams) if (u.home === at) u.home = s.bc;
