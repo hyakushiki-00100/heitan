@@ -119,6 +119,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `${pname(t.on.from)} → ${pname(t.on.to)} の途中`;
   }
   function doing(t: Team): string {
+    // 迷走(S147): 無線は通じるが一歩も動けない
+    if (t.lost) return 'ルートを見失って動けない(迷走)';
     if (s.min < t.sleepUntil) return `睡眠不足で${Math.floor((t.sleepUntil % 1440) / 60)}時まで眠っている`;
     if (t.eating) return '食事中';
     if (t.bivouac) return 'ビバーク';
@@ -185,7 +187,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       } else [x, y] = P(t.at);
       const i = s.teams.filter((u) => u.at === t.at && !u.on && !t.on).indexOf(t);
       const dx = t.on ? 0 : i * 34;
-      g += `<g data-tm="${t.id}" style="cursor:pointer"><rect x="${x - 16 + dx}" y="${y + 14}" width="32" height="28" rx="6" fill="${t.id === sel ? 'var(--red)' : 'var(--blue)'}"/><text x="${x - 9 + dx}" y="${y + 36}" style="fill:#fff;stroke:none;font-size:20px">${t.n}</text></g>`;
+      // 迷走中の隊は半透明で描く(S237)
+      g += `<g data-tm="${t.id}" style="cursor:pointer"${t.lost ? ' opacity=".4"' : ''}><rect x="${x - 16 + dx}" y="${y + 14}" width="32" height="28" rx="6" fill="${t.id === sel ? 'var(--red)' : 'var(--blue)'}"/><text x="${x - 9 + dx}" y="${y + 36}" style="fill:#fff;stroke:none;font-size:20px">${t.n}</text></g>`;
     }
     return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }

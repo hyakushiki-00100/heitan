@@ -24,18 +24,21 @@ export const MONTH_WIND: Record<number, number> = { 3: 1.1, 4: 1, 5: 0.9, 6: 0.8
 /** 標高 4000m の気温(℃。手本の画面: 6月の 4318m で 11℃。ほかの月は仮) */
 export const MONTH_TEMP: Record<number, number> = { 3: 0, 4: 4, 5: 9, 6: 13, 7: 13, 8: 14, 9: 10, 10: 5, 11: 0, 12: -6, 1: -10 };
 
-/** 天気ごとの効き方(S101〜S106。向きは手本どおり、数は仮) */
-export const WEATHER_RULES: Record<WeatherKind, { speed: number; wallNeed: number; temp: number; wind: [number, number] }> = {
-  快晴: { speed: 1, wallNeed: 0, temp: 2, wind: [0, 6] },
-  晴: { speed: 1, wallNeed: 0, temp: 0, wind: [2, 10] },
-  曇り: { speed: 1, wallNeed: 0, temp: -1, wind: [4, 12] },
-  風: { speed: 1, wallNeed: 0, temp: -3, wind: [20, 34] },
+/**
+ * 天気ごとの効き方(S101〜S106。向きは手本どおり、数は仮)。
+ * av: 雪崩の起きやすさの倍率。lost: 工作していない道を歩くとき、1時間に迷走する見込み(S104〜S106「迷走のリスク」。2c)
+ */
+export const WEATHER_RULES: Record<WeatherKind, { speed: number; wallNeed: number; temp: number; wind: [number, number]; av: number; lost: number }> = {
+  快晴: { speed: 1, wallNeed: 0, temp: 2, wind: [0, 6], av: 1, lost: 0 },
+  晴: { speed: 1, wallNeed: 0, temp: 0, wind: [2, 10], av: 1, lost: 0 },
+  曇り: { speed: 1, wallNeed: 0, temp: -1, wind: [4, 12], av: 1, lost: 0.02 },
+  風: { speed: 1, wallNeed: 0, temp: -3, wind: [20, 34], av: 1, lost: 0.02 },
   // 雪: 風がなくても少し遅い。登攀・登壁の低い隊員は一部の地形(壁)で動けなくなる
-  雪: { speed: 0.85, wallNeed: 5, temp: -3, wind: [4, 14] },
+  雪: { speed: 0.85, wallNeed: 5, temp: -3, wind: [4, 14], av: 1.5, lost: 0.1 },
   // 大雪: さらに遅く、熟練した隊員でないと登るのがかなり難しい
-  大雪: { speed: 0.6, wallNeed: 15, temp: -5, wind: [6, 16] },
+  大雪: { speed: 0.6, wallNeed: 15, temp: -5, wind: [6, 16], av: 2.5, lost: 0.25 },
   // 吹雪: 雪と強風。この日の行動は避ける
-  吹雪: { speed: 0.5, wallNeed: 20, temp: -8, wind: [26, 40] },
+  吹雪: { speed: 0.5, wallNeed: 20, temp: -8, wind: [26, 40], av: 2, lost: 0.5 },
 };
 
 /**

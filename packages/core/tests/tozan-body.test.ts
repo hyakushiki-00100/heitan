@@ -50,6 +50,7 @@ function setup(month = 6, seed = 1): RunState {
   s.windDay = [];
   for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す
   RULES.illRate = 0; // 体調不良はその項目のテストでだけ入れる
+  RULES.disasters = 0; // 災害は tozan-disaster.test.ts で確かめる
   answer(s, 0, 'go');
   s.known.push(...shortest(m, 'BCS', 'SUM')!.map(linkId));
   return s;

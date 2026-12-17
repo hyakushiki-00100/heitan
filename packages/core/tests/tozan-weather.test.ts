@@ -44,6 +44,7 @@ function setWeather(s: RunState, kinds: WeatherKind[], wind = 0, pressure: numbe
   s.windDay = s.weather.map((w) => w.wind);
   for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
   RULES.illRate = 0; // 体調不良・凍傷の影響を外す(tozan-body.test.ts で確かめる)
+  RULES.disasters = 0; // 災害を外す(tozan-disaster.test.ts で確かめる)
   RULES.fbRate = 0;
 }
 function crew(s: RunState, n = 3): Team {

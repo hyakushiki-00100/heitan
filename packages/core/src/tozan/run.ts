@@ -163,6 +163,51 @@ export const RULES = {
   highDrain: -0.3,
   /** 極度の睡眠不足(睡眠0)で気絶する時間(分。S150・S151「しばらくすると自然に治る」) */
   faintMin: 240,
+  // ---- 2c: 災害・負傷・迷走(S10・S115〜S124・S142〜S149・S160・S190・S195・S212・S232。向きは手本どおり、量はすべて仮) ----
+  /** 災害の起き方の全体の倍率(テストで 0 にして外す。遊びでは 1) */
+  disasters: 1,
+  /** 雪崩: 安全度0の地点に隊が1時間いると起きる見込み。(100−安全度)÷100 の2乗で効く(S44・S46) */
+  avRate: 0.04,
+  /** 隊のいないキャンプでも起きる(テントが壊れる。S118)。隊がいるときの何倍か */
+  avIdle: 0.3,
+  /** 同じ地点に隊が1つ増えるごとに増える割合(S121「危ない地点を複数の隊がうろうろ」) */
+  avCrowd: 0.5,
+  /** 7・8月(モンスーン)の倍率(A5「雪崩が多い」)と、昼すぎ(12〜18時)の倍率(S212 時間帯。向きも仮) */
+  avMonsoon: 1.5,
+  avAfternoon: 1.3,
+  /** 雪崩をやり過ごす見込み = 隊の回避の平均 ÷ 100 × これ(S124・S149) */
+  avDodge: 0.6,
+  /** 雪崩に巻き込まれた隊が迷走する見込み(S120・S148) */
+  avLost: 0.6,
+  /** 落石: 安全度0の地点に1時間いると起きる見込み(S45)。当たった隊員が避ける見込み = 回避 ÷ 100 × rockDodge */
+  rockRate: 0.03,
+  rockDodge: 0.5,
+  /** 滑落: 地形の倍率1の道を工作なしで1時間歩くと起きる見込み(S116)。風が slipWind を超えた 1m/s ごとに slipWindPer 増える(S103・S123) */
+  slipRate: 0.015,
+  slipWind: 10,
+  slipWindPer: 0.2,
+  /** 夜の滑落の倍率(S212 時間帯) */
+  slipDark: 1.5,
+  /** ザイルでつながった隊員が続けて落ちる見込み(S116)と、落ちた隊が迷走する見込み(S148) */
+  slipChain: 0.5,
+  slipLost: 0.5,
+  /** 工作の済んだ道では、滑落・迷走の見込みと被害がこの割合まで減る(S116・S195。済んだ割合に比例) */
+  workedSafe: 0.8,
+  /** 夜に工作していない道を歩くと、1時間に迷走する見込み(S148)。天気の分は WEATHER_RULES の lost を足す */
+  lostDark: 0.15,
+  /** 迷走した隊が自力でルートに戻る見込み(1時間。S147「自力で戻ることもある」) */
+  lostFind: 0.1,
+  /** 雪の日に、雪崩安全度0のキャンプでテント1張が雪で潰れる見込み(1時間。S118 降雪) */
+  snowTent: 0.02,
+  /** 負傷が治るまで BC で休む時間(時間): 軽度→治る・中度→軽度(S143。中度の治り方はわからない) */
+  injHealBC: 12,
+  injMidBC: 48,
+  /** 軽い負傷が BC 以外のキャンプ(テントの中)で自然に治る見込み(1時間。S143「中間キャンプで自然に治ることもある」) */
+  injHealCamp: 0.02,
+  /** 重い負傷(意識不明)の隊員の体力の減り(1時間。S145「何もしないと死亡」。BC では減らない。病院は 2d) */
+  injDrain: -1,
+  /** 若手だけの隊(登攀がみなこれ未満)は、強風の日に稜線を進めない(S123) */
+  youngClimb: 40,
 };
 
 /** 壁を進むのに要る隊の登壁(いちばん高い1人。S49)。足りないと「どうしても進めません」。境目は仮(氷雪壁は岩壁より登りやすい) */
@@ -210,6 +255,9 @@ export interface RMember extends Member {
   illRest: number;
   /** 気絶の残り(分。S150・S151) */
   faint: number;
+  /** 負傷 0=なし 1=軽度 2=中度 3=重度(S142〜S146)と、BC で休んだ時間 */
+  inj: number;
+  injRest: number;
   /** 疲労・衰弱・昏睡を知らせたか(状態に入ったときに一度だけ) */
   told: { tired?: boolean; weak?: boolean; coma?: boolean };
 }
@@ -279,6 +327,8 @@ export interface Team {
   oxyN: number;
   /** 睡眠不足で、この時刻(分)まで眠ったまま動けない(S138) */
   sleepUntil: number;
+  /** 迷走(S147): ルートを見失って一歩も動けない。無線は通じる */
+  lost: boolean;
 }
 export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry' | 'campdone' | 'omen' | 'wind' | 'ams' | 'hurt' | 'oxy' | 'mild';
 export interface Ask {
@@ -411,6 +461,8 @@ export function startRun(plan: Plan, seed: number): RunState {
       ill: false,
       illRest: 0,
       faint: 0,
+      inj: 0,
+      injRest: 0,
       told: {},
     }));
   const leader = members.reduce((a, b) => (b.stats.lead > a.stats.lead ? b : a)).id;
@@ -435,6 +487,7 @@ export function startRun(plan: Plan, seed: number): RunState {
     oxyLeft: 0,
     oxyN: 0,
     sleepUntil: 0,
+    lost: false,
   };
   const s: RunState = {
     mountain: plan.mountain,
@@ -478,11 +531,11 @@ export function startRun(plan: Plan, seed: number): RunState {
 /** 1人が運べる重さ(kg。仮) */
 export const memberCap = (m: Member): number => RULES.capBase + ('fbLv' in m ? eff(m as RMember, 'carry') : m.stats.carry) * RULES.capPer;
 /** 意識がない(自分で動けず、運ばれる): 重度の高度障害・重度の凍傷・気絶・昏睡(S130・S134・S151・S154) */
-export const isDown = (m: RMember): boolean => m.ams >= 3 || m.fbLv >= 3 || m.faint > 0 || m.life < RULES.coma;
+export const isDown = (m: RMember): boolean => m.ams >= 3 || m.fbLv >= 3 || m.inj >= 3 || m.faint > 0 || m.life < RULES.coma;
 /** 山側(上)へ動けない隊員(S133・S129・S139・S141) */
-export const cannotClimb = (m: RMember): boolean => isDown(m) || m.ams >= 2 || m.fbLv >= 2 || m.ill;
-/** 能力が下がっている(中度以上の凍傷。S129。負傷は 2c) */
-const impairedNow = (m: RMember): boolean => m.fbLv >= 2;
+export const cannotClimb = (m: RMember): boolean => isDown(m) || m.ams >= 2 || m.fbLv >= 2 || m.inj >= 2 || m.ill;
+/** 能力が下がっている(中度以上の凍傷・負傷。S129・S144・S10) */
+const impairedNow = (m: RMember): boolean => m.fbLv >= 2 || m.inj >= 2;
 /** 障害で下がったあとの能力(統率は下げない。仮) */
 export const eff = (m: RMember, k: Stat): number => (k !== 'lead' && impairedNow(m) ? Math.round(m.stats[k] * RULES.impaired) : m.stats[k]);
 /** 隊員の障害の一覧(S125。画面の札とテストに使う) */
@@ -493,6 +546,7 @@ export function ailments(m: RMember): { name: string; lv: number }[] {
   else if (m.life < RULES.coma) out.push({ name: '昏睡', lv: 3 });
   if (m.ams) out.push({ name: `高度障害 ${LV[m.ams]}`, lv: m.ams });
   if (m.fbLv) out.push({ name: `凍傷 ${LV[m.fbLv]}`, lv: m.fbLv });
+  if (m.inj) out.push({ name: `負傷 ${LV[m.inj]}`, lv: m.inj });
   if (m.ill) out.push({ name: '体調不良', lv: 2 });
   if (m.life >= RULES.coma && m.life < RULES.weak) out.push({ name: '衰弱', lv: 2 });
   if (m.stamina <= 0) out.push({ name: '疲労', lv: 1 });
@@ -708,6 +762,7 @@ function give(s: RunState, t: Team, o: Order): R {
   const weak = teamMembers(s, t).find(cannotClimb);
   if (weak && pointOf(s.mountain, o.to).alt > altOf(s, t)) return NO(`${weak.name}の具合が悪く、上へは行けない(BC帰還・停止・下のキャンプへ)`);
   if (teamMembers(s, t).every(isDown)) return NO('全員が意識を失っていて動けない');
+  if (t.lost) return NO('ルートを見失っていて動けない(迷走)');
   const wasOn = !!t.on;
   const r = routeTo(s, t, o.to);
   if (!r.ok) return r;
@@ -1307,7 +1362,7 @@ export function answer(s: RunState, i: number, a: Answer): R {
 
 // ---------------- 1刻み進める ----------------
 /** 睡眠不足で昼まで眠ったまま(S138)のあいだは動かない */
-const moving = (t: Team, now = Infinity) => !!t.order && !t.eating && !t.bivouac && !(now < t.sleepUntil);
+const moving = (t: Team, now = Infinity) => !!t.order && !t.eating && !t.bivouac && !t.lost && !(now < t.sleepUntil);
 
 /** 地形の速さ: いま歩いているつながりの地形(S40)。壁は登壁が効く(S39)。工作が済んでいれば速い(S55) */
 function terrainRate(s: RunState, t: Team): number {
@@ -1378,12 +1433,23 @@ function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
   return false;
 }
 
+/** 若手だけの隊は、強風の日に稜線を進めない(S123。境目は仮)。止まって知らせる */
+function windOk(s: RunState, t: Team, from: string, to: string): boolean {
+  const ter = linkTerrain(s.mountain, linkOf(s, from, to), from);
+  if (TERRAIN[ter].cls !== '稜線' || windAt(s, from) < RULES.windSlow) return true;
+  if (teamMembers(s, t).some((m) => eff(m, 'climb') >= RULES.youngClimb)) return true;
+  t.order = null;
+  t.path = [];
+  report(s, t, `風が強すぎて(${windAt(s, from)}m/s)、この${ter}を進めない`);
+  return false;
+}
+
 function walk(s: RunState, t: Team): void {
   // 残り時間で数える(つながりごとに地形の速さが違うため)
   let left = TICK;
   while (left > 0 && (t.on || t.path.length)) {
     if (!t.on) {
-      if (!wallOk(s, t, t.at, t.path[0]!)) return;
+      if (!wallOk(s, t, t.at, t.path[0]!) || !windOk(s, t, t.at, t.path[0]!)) return;
       t.on = { from: t.at, to: t.path[0]!, m: 0 };
     }
     const v = speedNow(s, t);
@@ -1665,7 +1731,7 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
       log(s, `${teamName(t)}: 酸素が切れた`);
     }
   }
-  const sickLv = (m: RMember) => Math.max(m.ams, m.fbLv, m.ill ? 2 : 0);
+  const sickLv = (m: RMember) => Math.max(m.ams, m.fbLv, m.inj, m.ill ? 2 : 0);
   const wasSick = ms.filter((m) => sickLv(m) > 0).length;
   const wasBad = ms.filter((m) => sickLv(m) >= 2).length;
   // 凍傷の寒さ(S114・S127・S236): 気温(高さ・月・天気)+夜と朝の冷え込み+風。テントの中は風がなく暖かい
@@ -1730,6 +1796,18 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
         m.illRest = 0;
       }
     }
+    // 負傷(S143〜S145): BC で休むと治る(重度は 2d の病院)。軽度は途中のキャンプで自然に治ることもある。重度は放っておくと体力が減る
+    if (m.inj > 0 && !walked) {
+      if (atBC) {
+        m.injRest += h;
+        if (m.inj === 1 && m.injRest >= RULES.injHealBC) m.inj = 0;
+        else if (m.inj === 2 && m.injRest >= RULES.injMidBC) {
+          m.inj = 1;
+          m.injRest = 0;
+        }
+      } else if (m.inj === 1 && inTent && roll(s) < RULES.injHealCamp * h) m.inj = 0;
+    }
+    if (m.inj >= 3 && !atBC) m.life = Math.max(0, m.life + RULES.injDrain * h);
     // 気絶(S150・S151): 極度の睡眠不足で気を失い、しばらくすると気がつく
     if (m.faint > 0) {
       m.faint = Math.max(0, m.faint - TICK);
@@ -1883,6 +1961,181 @@ function omen(s: RunState, now: number): void {
   }
 }
 
+// ---------------- 災害・負傷・迷走(第2期 2c。S115〜S124・S142〜S149・S160・S212。式と量はすべて仮) ----------------
+/** 隊が災害に遭う地点: 地点にいればそこ、道の途中なら近い方の端 */
+function spot(s: RunState, t: Team): string {
+  if (!t.on) return t.at;
+  return t.on.m > linkM(s.mountain, linkOf(s, t.on.from, t.on.to)) / 2 ? t.on.to : t.on.from;
+}
+/** いま歩いている(工作している)道の、工作の済んだ割合 0〜1 */
+function workedFrac(s: RunState, t: Team): number {
+  if (!t.on) return 0;
+  const L = linkOf(s, t.on.from, t.on.to);
+  return Math.min(1, (s.worked[linkId(L)] ?? 0) / linkM(s.mountain, L));
+}
+/**
+ * 1人の被害の重さ 0〜3(S120・S122「重傷になりやすく、回避の低い新人は即死しやすい」)。
+ * 重さ = 乱数 × power + (1 − 回避 ÷ 100)× 0.3。0.85 以上で重度、0.6 以上で中度、0.3 以上で軽度(仮)
+ */
+function injury(s: RunState, m: RMember, power: number): number {
+  const x = roll(s) * power + (1 - eff(m, 'dodge') / 100) * 0.3;
+  return x >= 0.85 ? 3 : x >= 0.6 ? 2 : x >= 0.3 ? 1 : 0;
+}
+const LVN = ['', '軽度', '中度', '重度'];
+/**
+ * 事故(S160・S232): 被害を負わせ、無線で知らせる(手本「落石が隊員を襲いました!」「隊員が滑落しました!」。文は自作)。
+ * - 誰も傷を負わなければ「大事には至らなかった」と知らせて、そのまま続ける(img056)
+ * - 軽い負傷だけなら、続けるか中断するかを聞く(S143)
+ * - 中度以上なら命令をやめて待ち、下ろし方を聞く(S144・img052「指示があるまで待機します」・img053 の3択)
+ * - 迷走したら命令をやめて動けない(S147)。下ろし方は聞かない(動けないため)
+ */
+function accident(s: RunState, t: Team, kind: '雪崩' | '落石' | '滑落', victims: RMember[], power: number, lostChance: number): void {
+  const hurt: { m: RMember; lv: number }[] = [];
+  for (const m of victims) {
+    const lv = injury(s, m, power);
+    if (lv > m.inj) {
+      m.inj = lv;
+      m.injRest = 0;
+    }
+    // 中度の打撲で気を失うこともある(S150 気絶の原因 ①〜③。見込みは仮)
+    if (lv === 2 && roll(s) < 0.3) m.faint = Math.max(m.faint, RULES.faintMin);
+    if (lv) hurt.push({ m, lv });
+  }
+  const lost = lostChance > 0 && roll(s) < lostChance;
+  const head = kind === '雪崩' ? '雪崩に巻き込まれた!' : kind === '落石' ? `落石が${victims[0]!.name}を襲った!` : `${victims[0]!.name}${victims.length > 1 ? `たち${victims.length}人` : ''}が滑落した!`;
+  const body = hurt.length ? hurt.map(({ m, lv }) => `${m.name}が${lv === 3 ? '意識不明の重傷' : lv === 2 ? '打撲(中度の負傷)' : '擦り傷(軽い負傷)'}`).join('、') : '大事には至らなかった';
+  log(s, `${teamName(t)}: ${kind}(${hurt.map(({ m, lv }) => `${m.name} 負傷${LVN[lv]}`).join('・') || '被害なし'}${lost ? '・迷走' : ''})`);
+  diary(s, `${teamName(t)} ${kind}${hurt.length ? `(負傷 ${hurt.length}人)` : ''}${lost ? ' 迷走' : ''}`);
+  const worst = hurt.reduce((a, b) => (b.lv > a.lv ? b : a), { m: victims[0]!, lv: 0 });
+  if (lost) {
+    t.lost = true;
+    t.order = null;
+    t.path = [];
+    report(s, t, `${head} ${body}。ルートを見失って動けない(迷走)`);
+  } else if (worst.lv >= 2) stopForHurt(s, t, worst.m, `${head} ${body}。指示があるまで待機する`);
+  else if (worst.lv === 1 && t.order) s.asks.push({ kind: 'mild', team: t.id, member: worst.m.id, text: `${head} ${body}` });
+  else report(s, t, `${head} ${body}`);
+}
+/** 夜・悪天候で道に迷う(S148)。命令をやめて動けなくなる */
+function lose(s: RunState, t: Team, why: string): void {
+  t.lost = true;
+  t.order = null;
+  t.path = [];
+  log(s, `${teamName(t)}: 迷走(${why})`);
+  diary(s, `${teamName(t)} 迷走`);
+  report(s, t, `${why}、ルートを見失った。動けない(迷走)`);
+}
+/** テントが壊れる(S79・S117・S118)。すべて壊れると中の物資もすべて失い、ただの地点に戻る */
+function breakTents(s: RunState, p: string, n: number, cause: string): void {
+  const had = s.tents[p] ?? 0;
+  if (!had) return;
+  const lostN = Math.min(had, n);
+  s.tents[p] = had - lostN;
+  const all = s.tents[p] === 0;
+  const text = `${ptName(s, p)}のテントが${all && lostN > 1 ? 'すべて' : `${lostN}張`}、${cause}壊れた${all ? '。中の物資もすべて失った' : ''}`;
+  s.asks.push({ kind: 'report', text });
+  log(s, text);
+  diary(s, `${ptName(s, p)} テント破損(${lostN}張)`);
+  if (all) {
+    delete s.stock[p];
+    closeCamp(s, p);
+  }
+}
+/** 雪崩(S120・S121・S149): その地点のキャンプのテントはすべて壊れ、いる隊は回避の平均でやり過ごせなければ巻き込まれる */
+function avalanche(s: RunState, p: string, ts: Team[]): void {
+  if (p !== s.bc && s.camps.includes(p)) breakTents(s, p, Infinity, '雪崩で');
+  for (const t of ts) {
+    if (roll(s) < (teamAbility(s, t).dodge / 100) * RULES.avDodge) {
+      log(s, `${teamName(t)}: 雪崩をやり過ごした`);
+      report(s, t, '雪崩が来たが、うまくやり過ごした。大事には至らなかった');
+    } else accident(s, t, '雪崩', teamMembers(s, t), 1, RULES.avLost);
+  }
+}
+/** 落石(S122): キャンプならテント1張が壊れ、いる隊の誰か1人に当たる(避けられることもある)。迷走にはならない */
+function rockfall(s: RunState, p: string, ts: Team[]): void {
+  if (p !== s.bc && s.camps.includes(p)) breakTents(s, p, 1, '落石で');
+  if (!ts.length) return;
+  const t = ts[Math.floor(roll(s) * ts.length)]!;
+  const ms = teamMembers(s, t);
+  const m = ms[Math.floor(roll(s) * ms.length)]!;
+  if (roll(s) < (eff(m, 'dodge') / 100) * RULES.rockDodge) report(s, t, `落石があったが、${m.name}がうまく避けた。大事には至らなかった`);
+  else accident(s, t, '落石', [m], 0.9, 0);
+}
+/** 滑落(S116): 1人が落ちると、ザイルでつながった隊員も続けて落ちる。工作の済んだ道ほど起きにくく、被害も小さい */
+function slip(s: RunState, t: Team, wf: number): void {
+  const safe = 1 - RULES.workedSafe * wf;
+  const ms = teamMembers(s, t).filter((m) => !isDown(m));
+  if (!ms.length) return;
+  const first = ms[Math.floor(roll(s) * ms.length)]!;
+  const victims = [first, ...ms.filter((m) => m !== first && roll(s) < RULES.slipChain * safe)];
+  accident(s, t, '滑落', victims, 0.8 * safe, RULES.slipLost * safe);
+}
+/**
+ * 災害の判定(1刻みごと。S212「地形ごとの起きやすさ+運+隊員の能力・疲れ・天気・時間帯」)。
+ * - 雪崩・落石: 隊のいる地点とキャンプごと。安全度が低いほど・長くいるほど(1刻みずつ判定するので長くいるほど)起きる(S46)
+ * - 滑落・迷走: 道を歩いている(工作している)隊ごと
+ * - 降雪のテント破損: 雪の日のキャンプごと
+ * - 迷走した隊は、ときどき自力でルートに戻る(S147)
+ */
+function hazards(s: RunState): void {
+  const h = (TICK / 60) * RULES.disasters;
+  if (h <= 0) return;
+  const w = WEATHER_RULES[weatherNow(s).kind];
+  const dark = isDark(s);
+  const here = new Map<string, Team[]>();
+  for (const t of s.teams) {
+    const p = spot(s, t);
+    here.set(p, [...(here.get(p) ?? []), t]);
+  }
+  for (const c of s.camps) if (c !== s.bc && !here.has(c)) here.set(c, []);
+  for (const [p, ts] of here) {
+    const P = pointOf(s.mountain, p);
+    if (P.av < 100) {
+      const crowd = ts.length ? (1 + RULES.avCrowd * (ts.length - 1)) * (ts.reduce((a, t) => a + (1.5 - teamAbility(s, t).dodge / 100), 0) / ts.length) : RULES.avIdle;
+      const rate = RULES.avRate * ((100 - P.av) / 100) ** 2 * w.av * (s.month === 7 || s.month === 8 ? RULES.avMonsoon : 1) * (tod(s.min) >= 720 && tod(s.min) < 1080 ? RULES.avAfternoon : 1) * crowd;
+      if (roll(s) < rate * h) avalanche(s, p, ts);
+    }
+    if (P.rock < 100) {
+      const rate = RULES.rockRate * ((100 - P.rock) / 100) ** 2 * (ts.length ? 1 : RULES.avIdle);
+      if (roll(s) < rate * h) rockfall(s, p, ts);
+    }
+    if (snowy(s) && p !== s.bc && P.av < 100 && (s.tents[p] ?? 0) > 0 && roll(s) < RULES.snowTent * ((100 - P.av) / 100) * w.av * h) breakTents(s, p, 1, '降り積もった雪の重みで');
+  }
+  for (const t of s.teams) {
+    if (t.lost) {
+      if (roll(s) < RULES.lostFind * (dark ? 0.3 : 1) * (snowy(s) ? 0.5 : 1) * h) {
+        t.lost = false;
+        log(s, `${teamName(t)}: ルートに戻った`);
+        report(s, t, 'なんとかルートに戻れた。指示を待つ');
+      }
+      continue;
+    }
+    if (!t.on || !moving(t, s.min)) continue;
+    const L = linkOf(s, t.on.from, t.on.to);
+    const ter = linkTerrain(s.mountain, L, t.on.from);
+    const wf = workedFrac(s, t);
+    const ms = teamMembers(s, t);
+    const climb = ms.reduce((a, m) => a + eff(m, 'climb'), 0) / ms.length;
+    // 人数が多い隊ほど安全(S190)。高度障害(中度)・疲労で落ちやすい(S133・S212)
+    const slipP =
+      RULES.slipRate *
+      TERRAIN[ter].slip *
+      (1 + Math.max(0, windAt(s, spot(s, t)) - RULES.slipWind) * RULES.slipWindPer) *
+      (1 - RULES.workedSafe * wf) *
+      (dark ? RULES.slipDark : 1) *
+      (ms.some((m) => m.ams >= 2) ? 1.5 : 1) *
+      (ms.some((m) => m.stamina <= 0) ? 1.5 : 1) *
+      Math.max(0.3, 1.3 - climb / 100) *
+      Math.max(0.6, 1.2 - 0.05 * ms.length);
+    if (roll(s) < slipP * h) {
+      slip(s, t, wf);
+      continue;
+    }
+    const lostP = ((dark ? RULES.lostDark : 0) + w.lost) * (1 - 0.9 * wf);
+    if (lostP > 0 && roll(s) < lostP * h) lose(s, t, dark ? '暗くて' : `${weatherNow(s).kind}で視界が悪く`);
+  }
+}
+
 /** 1刻み(10分)進める。返事待ちの連絡があれば進まない */
 export function tick(s: RunState): boolean {
   if (s.asks.length || s.ended) return false;
@@ -1952,6 +2205,7 @@ export function tick(s: RunState): boolean {
     if (t.eating) t.eating = Math.max(0, t.eating - TICK);
     body(s, t, go);
   }
+  hazards(s);
   return true;
 }
 

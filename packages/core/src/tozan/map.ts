@@ -31,31 +31,33 @@ export interface TerrainInfo {
   speed: number;
   /** 工作に使う道具(S72): 壁は登壁セット、それ以外は登攀セット */
   kit: 'rope' | 'wall';
+  /** 滑落の起きやすさ(S54〜S69 の説明の向きに合わせた仮の倍率。稜線・断崖・壁・スノーブリッジが高い) */
+  slip: number;
 }
 
 export const TERRAIN: Record<Terrain, TerrainInfo> = {
   // 歩きやすい(S40): 雪原・氷河・稜線
-  雪原: { cls: '基本', speed: 1, kit: 'rope' },
-  氷河: { cls: '基本', speed: 1, kit: 'rope' },
-  稜線: { cls: '稜線', speed: 1, kit: 'rope' },
-  ナイフリッジ: { cls: '稜線', speed: 0.8, kit: 'rope' },
-  ピーク: { cls: '頂上', speed: 1, kit: 'rope' },
+  雪原: { cls: '基本', speed: 1, kit: 'rope', slip: 0.1 },
+  氷河: { cls: '基本', speed: 1, kit: 'rope', slip: 0.3 },
+  稜線: { cls: '稜線', speed: 1, kit: 'rope', slip: 1 },
+  ナイフリッジ: { cls: '稜線', speed: 0.8, kit: 'rope', slip: 2 },
+  ピーク: { cls: '頂上', speed: 1, kit: 'rope', slip: 0.5 },
   // 少し遅い: セラック・デブリ・モレーン
-  セラック: { cls: 'その他', speed: 0.75, kit: 'rope' },
-  デブリ: { cls: 'その他', speed: 0.75, kit: 'rope' },
-  モレーン: { cls: 'その他', speed: 0.75, kit: 'rope' },
+  セラック: { cls: 'その他', speed: 0.75, kit: 'rope', slip: 0.5 },
+  デブリ: { cls: 'その他', speed: 0.75, kit: 'rope', slip: 0.3 },
+  モレーン: { cls: 'その他', speed: 0.75, kit: 'rope', slip: 0.2 },
   // 遅い: スノーブリッジ(雪氷の中で最も遅い)・ピナクル(稜線よりかなり遅い)・ガレ場
-  ガレ場: { cls: '基本', speed: 0.6, kit: 'rope' },
-  スノーブリッジ: { cls: 'その他', speed: 0.5, kit: 'rope' },
-  ピナクル: { cls: '稜線', speed: 0.5, kit: 'rope' },
+  ガレ場: { cls: '基本', speed: 0.6, kit: 'rope', slip: 0.3 },
+  スノーブリッジ: { cls: 'その他', speed: 0.5, kit: 'rope', slip: 1.5 },
+  ピナクル: { cls: '稜線', speed: 0.5, kit: 'rope', slip: 1.5 },
   // 断崖(速さは資料にない。仮)
-  'アイス・クリフ': { cls: '断崖', speed: 0.55, kit: 'rope' },
-  'ロック・クリフ': { cls: '断崖', speed: 0.55, kit: 'rope' },
+  'アイス・クリフ': { cls: '断崖', speed: 0.55, kit: 'rope', slip: 2 },
+  'ロック・クリフ': { cls: '断崖', speed: 0.55, kit: 'rope', slip: 1.5 },
   // 極端に遅い: 岩壁・スラブ(壁の中で最も遅い)。氷雪壁は岩壁より登りやすいことがある
-  氷壁: { cls: '壁', speed: 0.28, kit: 'wall' },
-  雪壁: { cls: '壁', speed: 0.3, kit: 'wall' },
-  岩壁: { cls: '壁', speed: 0.22, kit: 'wall' },
-  スラブ: { cls: '壁', speed: 0.18, kit: 'wall' },
+  氷壁: { cls: '壁', speed: 0.28, kit: 'wall', slip: 1.2 },
+  雪壁: { cls: '壁', speed: 0.3, kit: 'wall', slip: 1.2 },
+  岩壁: { cls: '壁', speed: 0.22, kit: 'wall', slip: 1.5 },
+  スラブ: { cls: '壁', speed: 0.18, kit: 'wall', slip: 1.2 },
 };
 
 export interface TPoint {

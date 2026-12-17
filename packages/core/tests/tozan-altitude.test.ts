@@ -46,6 +46,7 @@ function setup(seed = 1): RunState {
   s.weather = [];
   s.windDay = [];
   RULES.illRate = 0; // 体調不良・凍傷の影響を外す(tozan-body.test.ts で確かめる)
+  RULES.disasters = 0; // 災害を外す(tozan-disaster.test.ts で確かめる)
   RULES.fbRate = 0;
   answer(s, 0, 'go');
   s.known.push(...shortest(m, 'BCS', 'SUM')!.map(linkId));
