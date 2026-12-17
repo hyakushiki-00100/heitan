@@ -55,7 +55,7 @@ const PICK_HELP = {
   home: '地図で帰還先のキャンプを選んでください。',
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
-  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(半日かかります)。何張張れるかはやってみないと分かりません。',
+  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(半日かかります)。張れる数は地点の窓の「設置/最大」で分かります。',
   tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください。',
   tentDel: '撤去するテントの数を決めて、地図でキャンプを選んでください。撤去したテントは隊が持ちます。',
   level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。',
@@ -73,6 +73,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   let timer = 0;
   /** 地図で行き先を選んでいる命令 */
   let picking: Pick | null = null;
+  /** 編成の画面(S245): 隊員を移す画面と物資を移す画面を分ける(手本どおり) */
+  let form: 'member' | 'goods' = 'member';
   /** 運搬で選んだ積む地点 */
   let carryFrom: string | null = null;
   /** テント・整地セット・運搬の数と、運搬する物 */
@@ -176,7 +178,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       .map((mb) => {
         const star = mb.id === t.leader ? '★' : '';
         const others = s.teams.filter((u) => u !== t && u.at === t.at && !u.on && canForm(u) && canForm(t));
-        const btn = canForm(t)
+        const btn = canForm(t) && form === 'member'
           ? `${mb.id !== t.leader ? `<button type="button" class="small" data-lead="${mb.id}">リーダーに</button>` : ''}${t.members.length > 1 ? `<button type="button" class="small" data-split="${mb.id}">新しい隊へ</button>` : ''}${others.map((u) => `<button type="button" class="small" data-to="${u.id}" data-mb="${mb.id}">${teamName(u)}へ</button>`).join('')}`
           : '';
         return `<div class="mem"><b>${star}${esc(mb.name)}</b>
@@ -189,7 +191,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     const goodsRows = STOCK_KEYS.filter((k) => t.goods[k] || (!t.on && here?.[k]))
       .map(
         (k) => `<tr><td>${STOCK_NAME(k)}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td>
-        <td>${canForm(t) ? `<button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && s.camps.includes(t.at) ? '' : 'disabled'} title="${s.camps.includes(t.at) ? '' : '物資を置けるのはキャンプだけ'}">置く</button><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button>` : ''}</td></tr>`,
+        <td>${canForm(t) && form === 'goods' ? `<button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && s.camps.includes(t.at) ? '' : 'disabled'} title="${s.camps.includes(t.at) ? '' : '物資を置けるのはキャンプだけ'}">置く</button><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button>` : ''}</td></tr>`,
       )
       .join('');
     const busy = !canForm(t);
@@ -217,7 +219,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         <button type="button" disabled title="1f で作る">アタック</button>
       </div>
       ${picking ? pickBox() : ''}
-      <h3>隊員 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>${bars}
+      <h3>編成 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>
+      ${busy ? '' : `<div class="tabs"><button type="button" data-form="member" class="${form === 'member' ? 'on' : 'quiet'}">隊員の移動</button><button type="button" data-form="goods" class="${form === 'goods' ? 'on' : 'quiet'}">物資の移動</button></div>`}
+      <h3>隊員</h3>${bars}
       <h3>物資</h3>${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
   }
 
@@ -245,14 +249,11 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `<h3>見つけた道</h3><ul class="roads">${rows}</ul>`;
   }
 
-  /** テントの数(S77・S82): 張ってある数。張れる上限は、設営・増設・整地をやってみて分かった所だけ出す */
+  /** テントの数(S77・S246): 「設置 N/最大 M」。張れる上限は最初から見える(手本の地点の窓)。BC は張ってある数だけ */
   function tentText(id: string): string {
     const now = s.tents[id] ?? 0;
     const icons = '⛺'.repeat(Math.min(now, 6)) + (now > 6 ? `×${now}` : '');
-    const known = s.tentKnown.includes(id);
-    const cap = known && id !== s.bc ? `/${tentCap(s, id)}` : '';
-    const note = id === s.bc ? '' : known ? '' : '(張れる数はやってみないと分からない)';
-    return `テント ${icons} ${now}${cap}張${note}`;
+    return id === s.bc ? `テント ${icons} ${now}張` : `テント ${icons} 設置${now}/最大${tentCap(s, id)}`;
   }
 
   // ---------- 地点の窓(S207・S42) ----------
@@ -332,7 +333,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form]');
     if (!el) return;
     const d = el.dataset;
     const t = team(s, sel)!;
@@ -399,6 +400,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       const r = newTeam(s, t.id, [d.split]);
       act(r);
     } else if (d.to && d.mb) act(moveMember(s, d.mb, d.to));
+    else if (d.form) form = d.form as typeof form;
     else if (d.g && d.n) act(moveGoods(s, t.id, 'here', d.g as keyof Stock, Number(d.n)));
     render();
   };

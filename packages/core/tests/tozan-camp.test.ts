@@ -93,15 +93,15 @@ describe('キャンプ', () => {
     expect(beds(s, 'JS1')).toBe(6);
   });
 
-  it('S76・S80 キャンプ設営: 張る数を決めてテントを持って行き、半日かけて作る。工作していない地点にも作れる。何張張れるかはやってみないと分からない', () => {
+  it('S76・S80・S246 キャンプ設営: 張る数を決めてテントを持って行き、半日かけて作る。工作していない地点にも作れる。張れる数の上限は最初から見え、超える数は命令の時に断る', () => {
     const s = setup();
     const t = crew(s);
     knowTo(s, 'JS1');
     expect(orderCamp(s, t.id, 'JS1').ok).toBe(false); // テントを持っていない
     const cap = tentCap(s, 'JS1');
     load(s, t, 'tent', cap + 2);
-    expect(s.tentKnown).not.toContain('JS1');
-    expect(orderCamp(s, t.id, 'JS1', cap + 2).ok).toBe(true);
+    expect(orderCamp(s, t.id, 'JS1', cap + 1).ok).toBe(false); // 上限を超える数は断る
+    expect(orderCamp(s, t.id, 'JS1', cap).ok).toBe(true);
     let started = -1;
     let text = '';
     let arrived = '';
@@ -124,30 +124,24 @@ describe('キャンプ', () => {
     expect(arrived).toMatch(/これから設営する/);
     expect(s.camps).toContain('JS1');
     expect(s.tents.JS1).toBe(cap);
-    expect(t.goods.tent).toBe(2); // 張れなかった分は持ったまま
-    expect(text).toMatch(new RegExp(`${cap} 張しか張れなかった`));
-    expect(s.tentKnown).toContain('JS1');
+    expect(t.goods.tent).toBe(2); // 張らなかった分は持ったまま
+    expect(text).toMatch(/キャンプの設営を終えた/);
     expect(s.min - started).toBeGreaterThanOrEqual(RULES.campMin - 10);
   });
 
-  it('S80 テントを張れない地点で設営すると、やってみて張れないと知らせる。分かった後は命令の時に断る', () => {
+  it('S80・S246 テントを張れない地点(設置0/最大0)には、命令の時に断る', () => {
     const s = setup();
     const t = crew(s);
     knowTo(s, 'JS1');
     load(s, t, 'tent', 1);
-    expect(orderCamp(s, t.id, 'S1.1').ok).toBe(true);
-    let text = '';
-    finish(s, t, (a) => {
-      if (a.kind === 'report') text = a.text!;
-      return null;
-    });
-    expect(text).toMatch(/テントを張れない/);
-    expect(t.goods.tent).toBe(1);
+    expect(tentCap(s, 'S1.1')).toBe(0);
+    const r = orderCamp(s, t.id, 'S1.1');
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.why).toMatch(/テントを張れない/);
     expect(s.camps).not.toContain('S1.1');
-    expect(orderCamp(s, t.id, 'S1.1').ok).toBe(false);
   });
 
-  it('S77・S83 テント増設は上限まで。撤去すると隊が持つ。BC のテントも撤去できる', () => {
+  it('S77・S83・S246 テント増設は上限まで(上限は最初から見える)。撤去すると隊が持つ。BC のテントも撤去できる', () => {
     const s = setup();
     const t = crew(s);
     knowTo(s, 'JS1');
@@ -155,14 +149,11 @@ describe('キャンプ', () => {
     orderCamp(s, t.id, 'JS1', 1);
     finish(s, t);
     const cap = tentCap(s, 'JS1');
-    let text = '';
-    expect(orderTent(s, t.id, 'JS1', cap, true).ok).toBe(true); // 1張張ってあるので、cap 張目のところで止まる
-    finish(s, t, (a) => {
-      if (a.kind === 'report') text = a.text!;
-      return null;
-    });
+    // 1張張ってあるので、張れるのはあと cap - 1 張。超える数は命令の時に断る(S246)
+    expect(orderTent(s, t.id, 'JS1', cap, true).ok).toBe(false);
+    expect(orderTent(s, t.id, 'JS1', cap - 1, true).ok).toBe(true);
+    finish(s, t);
     expect(s.tents.JS1).toBe(cap);
-    expect(text).toMatch(/これ以上テントを張る場所がない/);
     expect(orderTent(s, t.id, 'JS1', 1, true).ok).toBe(false);
     expect(orderTent(s, t.id, 'JS1', cap, false).ok).toBe(true);
     finish(s, t);
@@ -185,7 +176,6 @@ describe('キャンプ', () => {
     for (const c of ['JS1', 'JS2']) {
       s.camps.push(c);
       s.tents[c] = 1;
-      s.tentKnown.push(c);
     }
     // C2 が残っている間は C1 の最後のテントを撤去できない
     expect(orderTent(s, t.id, 'JS1', 1, false).ok).toBe(false);
