@@ -142,7 +142,7 @@ export type Order =
   | { kind: 'scout'; to: string; label: '探査'; left: number | null }
   | { kind: 'work'; to: string; label: '工作'; working: boolean }
   /** キャンプの命令(S19・S75〜S83)。行き先に着いてから left 分かけて行う。n はテント・整地セットの数 */
-  | { kind: 'camp'; to: string; label: 'キャンプ設営'; left: number | null }
+  | { kind: 'camp'; to: string; label: 'キャンプ設営'; n: number; left: number | null }
   | { kind: 'tent'; to: string; label: 'テント増設' | 'テント撤去'; n: number; left: number | null }
   | { kind: 'level'; to: string; label: '整地工作'; n: number; left: number | null }
   /** 運搬(S88): from で item を n 個積んで to へ。着いたら止まる。置く数は着いてから編成で */
@@ -222,6 +222,8 @@ export interface RunState {
   camps: string[];
   /** 地点ごとの張ってあるテントの数(S77)。BC はいくらでも泊まれる */
   tents: Record<string, number>;
+  /** 張れるテントの数を、やってみて分かった地点(設営・増設・整地をした所。S82・U 2026-12-17) */
+  tentKnown: string[];
   /** 整地で増えたテントの上限(S78・S82) */
   leveled: Record<string, number>;
   /** 日ごとの風の基準(m/s。添字0=1日目)。天気(1f)で作る。1c では0 */
@@ -306,7 +308,9 @@ export function startRun(plan: Plan, seed: number): RunState {
     kitsUsed: {},
     stock: { [bc]: { ...plan.buy, meal: 0 } },
     camps: [bc],
-    tents: {},
+    // BC には最初から人数分のテントが張ってある。計画で買ったテントとは別(U 2026-12-17)
+    tents: { [bc]: Math.ceil(members.length / TENT_PEOPLE) },
+    tentKnown: [bc],
     leveled: {},
     windDay: [],
     asks: [{ kind: 'morning' }],
@@ -626,27 +630,31 @@ export function levelMax(s: RunState, point: string): number {
   return p.lvl ?? p.tent;
 }
 /** 泊まれる人数(1張3人。S75)。BC はいくらでも */
-export const beds = (s: RunState, point: string): number => (point === s.bc ? Infinity : (s.tents[point] ?? 0) * TENT_PEOPLE);
+export const beds = (s: RunState, point: string): number => (s.tents[point] ?? 0) * TENT_PEOPLE;
 const ptName = (s: RunState, id: string) => pointOf(s.mountain, id).name ?? `${pointOf(s.mountain, id).alt}m 地点`;
 
-/** キャンプ設営(S76・S80): テントを1張持って行き、半日かけてキャンプを作る。工作していない地点にも作れる */
-export function orderCamp(s: RunState, teamId: string, at: string): R {
+/**
+ * キャンプ設営(S76・S80): 張るテントの数を決めて持って行き、半日かけてキャンプを作る。工作していない地点にも作れる。
+ * 何張張れるかはやってみないと分からない(場所ごとに上限がある。U 2026-12-17)。張れなかった分は隊が持ったまま
+ */
+export function orderCamp(s: RunState, teamId: string, at: string, n = 1): R {
   const t = team(s, teamId);
   if (!t) return NO('隊がない');
+  if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
   if (s.camps.includes(at)) return NO('もうキャンプがある(テント増設を使う)');
-  if (tentCap(s, at) < 1) return NO(levelMax(s, at) > 0 ? 'このままではテントを張れない。先に整地工作が要る' : 'ここにはテントを張れない');
-  if (t.goods.tent < 1) return NO('テントを持っていない');
-  return give(s, t, { kind: 'camp', to: at, label: 'キャンプ設営', left: null });
+  if (s.tentKnown.includes(at) && tentCap(s, at) < 1) return NO('ここにはテントを張れない');
+  if (t.goods.tent < n) return NO('持っているテントが足りない');
+  return give(s, t, { kind: 'camp', to: at, label: 'キャンプ設営', n, left: null });
 }
-/** テント増設・撤去(S19・S83)。n 張 */
+/** テント増設・撤去(S19・S83)。n 張。BC のテントも撤去できる */
 export function orderTent(s: RunState, teamId: string, at: string, n: number, add: boolean): R {
   const t = team(s, teamId);
   if (!t) return NO('隊がない');
   if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
   if (add) {
-    if (!s.camps.includes(at) || at === s.bc) return NO('キャンプのある地点だけ(先にキャンプ設営)');
+    if (!s.camps.includes(at)) return NO('キャンプのある地点だけ(先にキャンプ設営)');
     if (t.goods.tent < n) return NO('持っているテントが足りない');
-    if ((s.tents[at] ?? 0) + n > tentCap(s, at)) return NO(`張れるのはあと ${tentCap(s, at) - (s.tents[at] ?? 0)} 張(整地で増やせる)`);
+    if (s.tentKnown.includes(at) && (s.tents[at] ?? 0) >= tentCap(s, at)) return NO('これ以上テントを張る場所がない(整地で増やせることがある)');
   } else if ((s.tents[at] ?? 0) < n) return NO('張ってあるテントが足りない');
   return give(s, t, { kind: 'tent', to: at, label: add ? 'テント増設' : 'テント撤去', n, left: null });
 }
@@ -655,8 +663,8 @@ export function orderLevel(s: RunState, teamId: string, at: string, n: number): 
   const t = team(s, teamId);
   if (!t) return NO('隊がない');
   if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
-  if (levelMax(s, at) <= 0) return NO('ここは整地できない');
-  if ((s.leveled[at] ?? 0) >= levelMax(s, at)) return NO('これ以上の整地は不可能');
+  // 整地できるか・どこまでできるかは、やってみて分かる(隊員が知らせてくる)。一度分かった所は命令の時に断る
+  if (s.tentKnown.includes(at) && (s.leveled[at] ?? 0) >= levelMax(s, at)) return NO(levelMax(s, at) > 0 ? 'これ以上の整地は不可能' : 'ここは整地できない');
   if (t.goods.level < n) return NO('持っている整地セットが足りない');
   return give(s, t, { kind: 'level', to: at, label: '整地工作', n, left: null });
 }
@@ -677,19 +685,27 @@ function jobDone(s: RunState, t: Team): void {
   const o = t.order!;
   const at = t.at;
   if (o.kind === 'camp') {
-    if (t.goods.tent < 1 || tentCap(s, at) < 1 || s.camps.includes(at)) {
+    if (!s.tentKnown.includes(at)) s.tentKnown.push(at);
+    const n = Math.min(o.n, t.goods.tent, tentCap(s, at));
+    if (n < 1 || s.camps.includes(at)) {
       t.order = null;
-      report(s, t, 'キャンプを作れなかった');
+      report(s, t, s.camps.includes(at) ? 'もうキャンプがある' : levelMax(s, at) > 0 ? 'このままではテントを張れない。整地すれば張れそうだ' : 'ここにはテントを張れない');
       return;
     }
-    t.goods.tent--;
-    s.tents[at] = 1;
+    t.goods.tent -= n;
+    s.tents[at] = n;
     s.camps.push(at);
     s.stock[at] ??= noStock();
-    log(s, `${teamName(t)}: ${ptName(s, at)}にキャンプを作った(テント1張)`);
+    log(s, `${teamName(t)}: ${ptName(s, at)}にキャンプを作った(テント${n}張)`);
+    if (n < o.n) {
+      t.order = null;
+      report(s, t, `ここには ${n} 張しか張れなかった`);
+      return;
+    }
   } else if (o.kind === 'tent') {
     if (o.label === 'テント増設') {
-      if (t.goods.tent < 1 || (s.tents[at] ?? 0) >= tentCap(s, at)) return stopJob(s, t, (s.tents[at] ?? 0) >= tentCap(s, at) ? 'これ以上テントを張る場所がない' : 'テントを使い切った');
+      if (!s.tentKnown.includes(at)) s.tentKnown.push(at);
+      if (t.goods.tent < 1 || (s.tents[at] ?? 0) >= tentCap(s, at)) return stopJob(s, t, (s.tents[at] ?? 0) >= tentCap(s, at) ? `これ以上テントを張る場所がない(${s.tents[at] ?? 0}張)` : 'テントを使い切った');
       t.goods.tent--;
       s.tents[at] = (s.tents[at] ?? 0) + 1;
     } else {
@@ -705,6 +721,8 @@ function jobDone(s: RunState, t: Team): void {
     }
     log(s, `${teamName(t)}: ${o.label}を終えた(${ptName(s, at)} テント${s.tents[at] ?? 0}張)`);
   } else if (o.kind === 'level') {
+    if (!s.tentKnown.includes(at)) s.tentKnown.push(at);
+    if (levelMax(s, at) <= 0) return stopJob(s, t, 'ここは整地できない');
     const rng = new Rng(s.rngState);
     const g = RULES.levelGain[Math.floor(rng.next() * RULES.levelGain.length)]!;
     s.rngState = rng.state;

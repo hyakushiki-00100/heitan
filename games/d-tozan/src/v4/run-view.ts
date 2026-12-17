@@ -15,7 +15,6 @@ import {
   canForm,
   clock,
   confirmRoad,
-  levelMax,
   orderCamp,
   orderCarry,
   orderLevel,
@@ -53,7 +52,7 @@ const PICK_HELP = {
   home: '地図で帰還先のキャンプを選んでください。',
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
-  camp: '地図でキャンプを作る地点を選んでください(テント1張を使い、半日かかります)。',
+  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(半日かかります)。何張張れるかはやってみないと分かりません。',
   tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください。',
   tentDel: '撤去するテントの数を決めて、地図でキャンプを選んでください。撤去したテントは隊が持ちます。',
   level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。',
@@ -62,7 +61,7 @@ const PICK_HELP = {
 } as const;
 type Pick = keyof typeof PICK_HELP;
 /** 数を決める命令 */
-const NEEDS_COUNT: Pick[] = ['tentAdd', 'tentDel', 'level', 'carry'];
+const NEEDS_COUNT: Pick[] = ['camp', 'tentAdd', 'tentDel', 'level', 'carry'];
 
 export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement): void {
   const m: TMountain = s.mountain;
@@ -235,14 +234,14 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `<h3>見つけた道</h3><ul class="roads">${rows}</ul>`;
   }
 
-  /** テントの数(S77・S82): 張ってある/張れる上限。整地で増やせるか */
+  /** テントの数(S77・S82): 張ってある数。張れる上限は、設営・増設・整地をやってみて分かった所だけ出す */
   function tentText(id: string): string {
-    if (id === s.bc) return 'ベースキャンプ(何人でも泊まれる)';
-    const cap = tentCap(s, id);
-    const up = levelMax(s, id) - (s.leveled[id] ?? 0);
     const now = s.tents[id] ?? 0;
-    const icons = now <= 6 && cap <= 8 ? `${'⛺'.repeat(now)}${'・'.repeat(Math.max(0, cap - now))}` : '';
-    return `テント ${icons} ${now}/${cap}張${cap === 0 ? '(このままでは張れない)' : ''}${up > 0 ? `・整地であと最大${up}張` : '・整地できない'}`;
+    const icons = '⛺'.repeat(Math.min(now, 6)) + (now > 6 ? `×${now}` : '');
+    const known = s.tentKnown.includes(id);
+    const cap = known && id !== s.bc ? `/${tentCap(s, id)}` : '';
+    const note = id === s.bc ? '' : known ? '' : '(張れる数はやってみないと分からない)';
+    return `テント ${icons} ${now}${cap}張${note}`;
   }
 
   // ---------- 地点の窓(S207・S42) ----------
@@ -353,7 +352,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
                 : p === 'work'
                   ? orderWork(s, t.id, d.pt)
                   : p === 'camp'
-                    ? orderCamp(s, t.id, d.pt)
+                    ? orderCamp(s, t.id, d.pt, count)
                     : p === 'tentAdd' || p === 'tentDel'
                       ? orderTent(s, t.id, d.pt, count, p === 'tentAdd')
                       : p === 'level'
@@ -367,7 +366,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       const want = (d.o === 'sethome' ? 'home' : d.o in PICK_HELP && d.o !== 'carry2' ? d.o : null) as Pick | null;
       if (want) picking = picking === want || (want === 'carry' && picking === 'carry2') ? null : want;
       // 数の初めの値: 持っている数(テント増設・整地)、張ってある数は地点ごとなので1、運搬は1
-      if (picking === 'tentAdd') count = Math.max(1, t.goods.tent);
+      if (picking === 'tentAdd' || picking === 'camp') count = Math.max(1, t.goods.tent);
       else if (picking === 'level') count = Math.max(1, t.goods.level);
       else if (picking) count = 1;
       else if (d.o === 'cancel') picking = null;
