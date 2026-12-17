@@ -107,7 +107,7 @@ describe('地図のデータ', () => {
     expect(deadEnds.map((d) => d.name).filter(Boolean).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('S37・S38 地形は16種(氷雪壁を氷壁・雪壁に分けて17)で、分類は手本どおり', () => {
+  it('S37・S38 地形は16種(氷雪壁を氷壁・雪壁に分けて17)で、分類は手本どおり(S54・S56・S57・S58・S59・S60・S61・S62・S63・S64・S65・S66・S67・S68・S69 の各地形)', () => {
     const all = Object.keys(TERRAIN) as Terrain[];
     expect(all).toHaveLength(17);
     const cls = (t: Terrain) => TERRAIN[t].cls;

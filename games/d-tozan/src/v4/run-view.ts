@@ -29,6 +29,8 @@ import {
   moveMember,
   newTeam,
   orderBC,
+  orderCampMove,
+  heading,
   orderHome,
   orderMove,
   orderStop,
@@ -49,6 +51,7 @@ const STOCK_NAME = (k: keyof Stock) => (k === 'meal' ? '携帯食料' : ITEM[k].
 const STEP_MS = 150;
 const PICK_HELP = {
   move: '地図で行き先を選んでください(分かっている道でつながった地点だけ)。',
+  campmove: '地図で行き先のキャンプを選んでください(帰還先は変わりません)。',
   home: '地図で帰還先のキャンプを選んでください。',
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
@@ -101,6 +104,12 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     if (o?.kind === 'carry') return `運搬(${ITEM[o.item].name}${o.n}個 ${pname(o.from)}→${pname(o.dest)}・${o.loaded ? '運んでいる' : '積みに行く'})${t.force ? '・夜も強行' : ''}`;
     if (o) return `${o.label}(${pname(o.to)}${o.kind === 'move' ? 'へ' : 'で'})${o.kind !== 'move' && 'n' in o ? ` 残り${o.n}` : ''}${t.force ? '・夜も強行' : ''}`;
     return '待機';
+  }
+  /** 行き先・命令・残りの距離(S224。例「C1↙帰還 109m」) */
+  function headText(t: Team): string {
+    const h = heading(s, t);
+    if (!h) return '';
+    return `${pname(h.to)}${h.up ? '↖' : '↙'}${h.label} ${h.m === null ? `${h.label}中` : `${h.m}m`}`;
   }
 
   // ---------- 地図 ----------
@@ -185,6 +194,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       .join('');
     const busy = !canForm(t);
     return `<h2>${teamName(t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
+      ${heading(s, t) ? `<p class="head"><b>${esc(headText(t))}</b></p>` : ''}
       <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・帰還先 ${esc(pname(t.home))}</p>
       <p class="ab">速度 <b class="${ab.speedLoaded < RULES.speedWarn ? 'warn' : ''}">${ab.speedLoaded}</b>${t.order ? `<span class="k">(いま ${Math.round(speedNow(s, t))}m/時)</span>` : ''} 登壁 <b>${ab.wall}</b> 探査 <b>${ab.scout}</b> 回避 <b>${ab.dodge}</b>
       運搬 <b>${ab.cap}</b>kg 総荷重量 <b class="${ab.load > ab.cap ? 'warn' : ''}">${Math.round(ab.load)}</b>kg</p>
@@ -194,6 +204,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         <button type="button" data-o="move" class="${picking === 'move' ? 'on' : ''}">移動…</button>
         <button type="button" data-o="home">帰還</button>
         <button type="button" data-o="bc">BC帰還</button>
+        <button type="button" data-o="campmove" class="${picking === 'campmove' ? 'on' : ''}">キャンプ移動…</button>
         <button type="button" data-o="stop" ${t.order ? '' : 'disabled'}>停止</button>
         <button type="button" data-o="sethome" class="${picking === 'home' ? 'on' : ''}">帰還先変更…</button>
         <button type="button" data-o="scout" class="${picking === 'scout' ? 'on' : ''}">探査…</button>
@@ -273,8 +284,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
           : a.kind === 'late'
             ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
             : a.kind === 'dark'
-              ? `${t ? teamName(t) : ''}「暗くなったのでビバークする」`
-              : a.kind === 'hungry'
+              ? `${t ? teamName(t) : ''}「暗くて、これ以上動くのは危ない。ここでビバークしようと思う」`
+              : a.kind === 'hungry' || a.kind === 'campdone'
                 ? `${t ? teamName(t) : ''}「${a.text ?? ''}」`
               : a.kind === 'scout'
                 ? `${t ? teamName(t) : ''}(探査)「${a.text ?? ''}」${a.road ? ' ※確定は「見つけた道」から' : ''}`
@@ -345,6 +356,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         act(
           p === 'move'
             ? orderMove(s, t.id, d.pt)
+            : p === 'campmove'
+              ? orderCampMove(s, t.id, d.pt)
             : p === 'home'
               ? setHome(s, t.id, d.pt)
               : p === 'scout'
@@ -374,7 +387,13 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       else if (d.o === 'bc') act(orderBC(s, t.id));
       else if (d.o === 'stop') act(orderStop(s, t.id));
     } else if (d.ans !== undefined && d.a) {
+      const a = s.asks[Number(d.ans)];
       act(answer(s, Number(d.ans), d.a as Parameters<typeof answer>[2]));
+      // 「別の地点を探査させる」: その隊で、探査を始める地点を地図で選ぶ(S221)
+      if (d.a === 'other' && a?.team) {
+        sel = a.team;
+        picking = 'scout';
+      }
     } else if (d.lead) act(setLeader(s, t.id, d.lead));
     else if (d.split) {
       const r = newTeam(s, t.id, [d.split]);

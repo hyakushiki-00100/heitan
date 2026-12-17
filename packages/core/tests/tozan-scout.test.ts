@@ -71,7 +71,7 @@ function findRoad(s: RunState, t: Team) {
   for (let i = 0; i < 30; i++) {
     const a = until(s, ['scout']);
     if (a.road) return a;
-    answer(s, 0, 'again');
+    answer(s, 0, 'retry');
   }
   throw new Error('見つからない');
 }
@@ -119,8 +119,8 @@ describe('探査', () => {
     expect(o.kind).toBe('scout');
     expect(o.to).toBe('JS1');
     expect(team(s, t.id)!.path.at(-1)).toBe('JS1');
-    // 見つからなかったときは「前方」は選べない
-    expect(answersFor('scout', { kind: 'scout', team: t.id, road: null })).toEqual(['again', 'home']);
+    // 見つからなかったときは3択: 帰還/別の地点を探査/もう一度(S221)
+    expect(answersFor('scout', { kind: 'scout', team: t.id, road: null })).toEqual(['home', 'other', 'retry']);
   });
 
   it('S35 同じ地点で探し直すと、別の道が見つかる。分かれ道の道を出し尽くすと「もう見つからない」(S51)', () => {
@@ -137,7 +137,7 @@ describe('探査', () => {
       const a = until(s, ['scout']);
       if (a.road) found.add(s.roads.find((r) => r.id === a.road)!.links[0]!);
       else if (/もう新しい道は見つからない/.test(a.text!)) break;
-      answer(s, 0, 'again');
+      answer(s, 0, a.road ? 'again' : 'retry');
     }
     expect(found.size).toBe(want);
     expect(s.asks[0]!.text).toMatch(/もう新しい道は見つからない/);
@@ -160,7 +160,7 @@ describe('探査', () => {
       const a = until(s, ['scout']);
       if (a.road) break;
       miss++;
-      answer(s, 0, 'again');
+      answer(s, 0, 'retry');
     }
     expect(miss).toBeGreaterThan(0);
   });
@@ -204,7 +204,7 @@ describe('工作', () => {
     expect(team(s, t.id)!.order!.kind).toBe('work');
   });
 
-  it('S72 岩壁・氷雪壁・スラブは登壁セット、それ以外は登攀セット。1セットで50m', () => {
+  it('S72・S195 岩壁・氷雪壁・スラブは登壁セット、それ以外は登攀セット。1セットで50m', () => {
     for (const [k, v] of Object.entries(TERRAIN)) expect(v.kit).toBe(v.cls === '壁' ? 'wall' : 'rope');
     expect(KIT_M).toBe(50);
     const s = setup();
@@ -213,16 +213,27 @@ describe('工作', () => {
     const len = shortest(m, 'BCS', 'JS1')!.reduce((a, l) => a + linkM(m, l), 0);
     carry(s, t, 'rope', 30);
     expect(orderWork(s, t.id, 'BCS').ok).toBe(true);
-    for (let i = 0; i < 2000 && team(s, t.id)!.order; i++) {
+    let text = '';
+    let end = '';
+    for (let i = 0; i < 4000 && (team(s, t.id)!.order || !text); i++) {
       runUntilStop(s, 1);
-      while (s.asks.length) answer(s, 0, reply(s.asks[0]!));
+      while (s.asks.length) {
+        if (s.asks[0]!.kind === 'report' && !text) {
+          text = s.asks[0]!.text!;
+          end = team(s, t.id)!.at;
+        }
+        answer(s, 0, reply(s.asks[0]!));
+      }
     }
     const used = 30 - team(s, t.id)!.goods.rope;
     const need = shortest(m, 'BCS', 'JS1')!.reduce((a, l) => a + Math.ceil(linkM(m, l) / KIT_M), 0);
     expect(used).toBe(need);
     expect(used * KIT_M).toBeGreaterThanOrEqual(len);
     for (const l of shortest(m, 'BCS', 'JS1')!) expect(s.worked[linkId(l)]).toBeCloseTo(linkM(m, l));
-    expect(team(s, t.id)!.at).toBe('JS1');
+    // 確定したルートの先端まで工作すると、知らせて自分で帰還する(S223)
+    expect(end).toBe('JS1');
+    expect(text).toMatch(/まだ確定していない。帰還する/);
+    expect(team(s, t.id)!.at).toBe('BCS');
   });
 
   it('S74 持っている道具を使い切ると止まって指示を待つ', () => {
@@ -262,7 +273,7 @@ describe('工作', () => {
 });
 
 describe('壁', () => {
-  it('S49 隊の登壁はいちばん高い1人で決まる。足りないと「どうしても進めません」と止まる', () => {
+  it('S49・S184 隊の登壁はいちばん高い1人で決まる。足りないと「どうしても進めません」と止まる', () => {
     const s = setup();
     const t = pair(s, { wall: 10 });
     member(s, t.members[1]!).stats.wall = 80;

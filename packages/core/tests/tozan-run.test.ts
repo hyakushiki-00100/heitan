@@ -74,13 +74,15 @@ function heavy(s: RunState, id: string) {
 function smallTeam(s: RunState, n = 2) {
   const t1 = s.teams[0]!;
   const ids = t1.members.slice(0, n);
+  // 隊員を移し合っても上限に当たらないよう、統率を50(5人)以上にしておく
+  for (const id of ids) member(s, id).stats.lead = Math.max(member(s, id).stats.lead, 50);
   const r = newTeam(s, t1.id, ids);
   expect(r.ok).toBe(true);
   return r.team!;
 }
 
 describe('作戦の始まり', () => {
-  it('S16・S17 全員が1つの隊で BC から始まる。隊にはリーダーがいる。物資は BC に置いてある', () => {
+  it('S16・S17・P6 全員が1つの隊で BC から始まる。隊にはリーダーがいる。物資は BC に置いてある', () => {
     const s = setup();
     expect(s.teams).toHaveLength(1);
     const t = s.teams[0]!;
@@ -132,23 +134,25 @@ describe('作戦の始まり', () => {
 });
 
 describe('編成', () => {
-  it('S11 統率の上限を超える隊は作れない。リーダーの統率で率いられる人数が決まる', () => {
+  it('S11・S214 統率の上限を超える隊は作れない。率いられる人数 = リーダーの統率 ÷ 10(切り捨て)', () => {
+    // 手本の画面の5人で検算した値
+    expect([80, 56, 58, 92, 47].map(leadCap)).toEqual([8, 5, 5, 9, 4]);
     const s = setup();
     const t1 = s.teams[0]!;
-    // 統率を決めておく: 全員25(率いられるのは4人)、1人だけ45(6人)
-    for (const id of t1.members) member(s, id).stats.lead = 25;
+    // 統率を決めておく: 全員45(率いられるのは4人)、1人だけ65(6人)
+    for (const id of t1.members) member(s, id).stats.lead = 45;
     const boss = t1.members[0]!;
-    member(s, boss).stats.lead = 45;
-    expect(leadCap(25)).toBe(4);
-    expect(leadCap(45)).toBe(6);
-    // 統率25の人だけで5人の隊は作れない。4人なら作れる
+    member(s, boss).stats.lead = 65;
+    expect(leadCap(45)).toBe(4);
+    expect(leadCap(65)).toBe(6);
+    // 統率45の人だけで5人の隊は作れない。4人なら作れる
     const five = t1.members.slice(1, 6);
     expect(newTeam(s, t1.id, five).ok).toBe(false);
     const a = newTeam(s, t1.id, t1.members.slice(1, 5)).team!;
     expect(teamAbility(s, a).leadCap).toBe(4);
     // 上限(4人)に達した隊へは移せない
     expect(moveMember(s, t1.members.find((id) => id !== boss)!, a.id).ok).toBe(false);
-    // 統率45の人をリーダーにした隊には6人まで入る
+    // 統率65の人をリーダーにした隊には6人まで入る
     const b = newTeam(s, t1.id, [boss]).team!;
     expect(team(s, b.id)!.leader).toBe(boss);
     for (const id of [...team(s, a.id)!.members]) moveMember(s, id, b.id);
@@ -217,7 +221,8 @@ describe('隊の能力と移動', () => {
     const ab = teamAbility(s, t);
     const ms = t.members.map((id) => member(s, id));
     expect(ab.wall).toBe(Math.max(...ms.map((x) => x.stats.wall)));
-    expect(ab.scout).toBe(Math.round(ms.reduce((a, x) => a + x.stats.scout, 0) / ms.length));
+    // 探査は隊員の合計(S216。手本の8人の隊で 605)
+    expect(ab.scout).toBe(ms.reduce((a, x) => a + x.stats.scout, 0));
     expect(ab.dodge).toBe(Math.round(ms.reduce((a, x) => a + x.stats.dodge, 0) / ms.length));
     expect(ab.load).toBe(0);
     expect(ab.speedLoaded).toBe(ab.speed);

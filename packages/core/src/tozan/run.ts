@@ -59,9 +59,9 @@ export const RULES = {
   lifeExhausted: -3,
   /** 持久力が半分以上あれば体力が戻る(1時間あたり。仮) */
   lifeRest: 2,
-  /** 探査にかかる時間(分。仮) */
-  scoutMin: 120,
-  /** 道が見つかる見込み = base + 隊の探査 ÷ 100(上限 max。仮。天気は 1f で掛ける) */
+  /** 探査にかかる時間(分)。手本の動画で 60分(9:49→10:49)と 72分(9:19→10:31)。60 は仮(S215) */
+  scoutMin: 60,
+  /** 道が見つかる見込み = base + 隊員の探査の平均 ÷ 100(上限 max。仮。画面の「探査」は合計 S216) */
   scoutBase: 0.2,
   scoutMax: 0.9,
   /** 風が強い(windSlow 以上)ときの見つかりやすさの倍率(S51 天気が悪いと見つからない。仮) */
@@ -103,8 +103,6 @@ export const RULES = {
   moraleHungry: -4,
   /** 食べると戻る士気(1食。仮) */
   moraleMeal: 10,
-  /** 「腹が減った」を我慢させたあと、また言うまでの時間(分。仮) */
-  hungryAgain: 180,
 };
 
 /** 壁を進むのに要る隊の登壁(いちばん高い1人。S49)。足りないと「どうしても進めません」。境目は仮(氷雪壁は岩壁より登りやすい) */
@@ -112,8 +110,8 @@ export const WALL_NEED: Partial<Record<Terrain, number>> = { 岩壁: 45, スラ�
 /** 道具1セットで工作できる長さ(m。S72。手本どおり) */
 export const KIT_M = 50;
 
-/** リーダーが率いられる人数(S11。手本は統率で決まるが式はわからない。仮) */
-export const leadCap = (lead: number): number => 2 + Math.floor(lead / 10);
+/** リーダーが率いられる人数(S11・S214): 統率 ÷ 10 の切り捨て。手本の画面の5人(統率80→8人・56→5・58→5・92→9・47→4)で全部一致 */
+export const leadCap = (lead: number): number => Math.floor(lead / 10);
 
 // ---------------- 形 ----------------
 export type Stock = Goods & { meal: number };
@@ -138,7 +136,7 @@ export interface RMember extends Member {
  * to は行き先(探査・工作は始める地点)。そこまで歩いてから、探査・工作を始める
  */
 export type Order =
-  | { kind: 'move'; to: string; label: '移動' | '帰還' | 'BC帰還' }
+  | { kind: 'move'; to: string; label: MoveLabel }
   | { kind: 'scout'; to: string; label: '探査'; left: number | null }
   | { kind: 'work'; to: string; label: '工作'; working: boolean }
   /** キャンプの命令(S19・S75〜S83)。行き先に着いてから left 分かけて行う。n はテント・整地セットの数 */
@@ -148,6 +146,7 @@ export type Order =
   /** 運搬(S88): from で item を n 個積んで to へ。着いたら止まる。置く数は着いてから編成で */
   | { kind: 'carry'; to: string; label: '運搬'; from: string; dest: string; item: Item; n: number; loaded: boolean };
 /** 帰る命令(引き上げの要望の対象にならない) */
+export type MoveLabel = '移動' | '帰還' | 'BC帰還' | 'キャンプ移動';
 const isReturn = (o: Order | null): boolean => !!o && (o.label === '帰還' || o.label === 'BC帰還');
 /** 探査で見つけた道(S33・S50)。確定した道だけ工作でき、頂上まで確定するとアタックできる(S52) */
 export interface Road {
@@ -187,7 +186,7 @@ export interface Team {
   /** 「腹が減った」を最後に言った時刻(分) */
   hungryAt: number;
 }
-export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry';
+export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry' | 'campdone';
 export interface Ask {
   kind: AskKind;
   team?: string;
@@ -197,6 +196,8 @@ export interface Ask {
   road?: string | null;
   /** 'scout'・'report': 無線の文 */
   text?: string;
+  /** 'scout': 見つけた道が頂上に届いた(S222) */
+  summit?: boolean;
 }
 export interface RunState {
   mountain: TMountain;
@@ -351,7 +352,8 @@ export function teamAbility(s: RunState, t: Team): TeamAbility {
     speed,
     speedLoaded,
     wall: Math.max(...teamMembers(s, t).map((m) => m.stats.wall)),
-    scout: avgStat(s, t, 'scout'),
+    // 画面の探査は隊員の合計(S216: 8人の隊で 605)
+    scout: teamMembers(s, t).reduce((a, m) => a + m.stats.scout, 0),
     dodge: avgStat(s, t, 'dodge'),
     cap,
     load,
@@ -528,13 +530,23 @@ function start(s: RunState, t: Team, o: Order): void {
   log(s, `${teamName(t)}: ${o.label}(${pointOf(s.mountain, o.to).name ?? `${pointOf(s.mountain, o.to).alt}m 地点`}${o.kind === 'move' ? 'へ' : o.kind === 'scout' || o.kind === 'work' ? 'から' : o.kind === 'carry' ? 'で積む' : 'で'})`);
 }
 
-/** 移動の命令(S19 移動・帰還・BC帰還) */
-export function orderMove(s: RunState, teamId: string, to: string, label: '移動' | '帰還' | 'BC帰還' = '移動'): R {
+/** 移動の命令(S19 移動・帰還・BC帰還・キャンプ移動) */
+export function orderMove(s: RunState, teamId: string, to: string, label: MoveLabel = '移動'): R {
   const t = team(s, teamId);
   if (!t) return NO('隊がない');
-  if (t.at === to && !t.on) return NO('もうそこにいる');
-  return give(s, t, { kind: 'move', to, label });
+  if (label === 'キャンプ移動' && !s.camps.includes(to)) return NO('キャンプのある地点だけ');
+  // BC帰還は帰還先も BC に変える(S217。手本の説明「隊の帰還先をBCに変更し、帰還するように命令します」)
+  if (t.at === to && !t.on) {
+    if (label !== 'BC帰還') return NO('もうそこにいる');
+    t.home = s.bc;
+    return OK;
+  }
+  const r = give(s, t, { kind: 'move', to, label });
+  if (r.ok && label === 'BC帰還') t.home = s.bc;
+  return r;
 }
+/** キャンプ移動(S217): キャンプのある地点へ移動する。帰還先は変えない(手本の説明「あるキャンプに移動するように、隊に命令します」) */
+export const orderCampMove = (s: RunState, teamId: string, to: string): R => orderMove(s, teamId, to, 'キャンプ移動');
 
 /** 探査を始められる地点: BC と、見つけた道の上の地点 */
 export function scoutable(s: RunState, point: string): boolean {
@@ -705,11 +717,10 @@ function jobDone(s: RunState, t: Team): void {
     s.camps.push(at);
     s.stock[at] ??= noStock();
     log(s, `${teamName(t)}: ${ptName(s, at)}にキャンプを作った(テント${n}張)`);
-    if (n < o.n) {
-      t.order = null;
-      report(s, t, `ここには ${n} 張しか張れなかった`);
-      return;
-    }
+    // 設営を終えたら、帰還先をここに変えるかを聞いてくる(S220。3択)
+    t.order = null;
+    s.asks.push({ kind: 'campdone', team: t.id, text: `キャンプの設営を終えた${n < o.n ? `(ここには ${n} 張しか張れなかった)` : ''}。帰還先をこのキャンプに変えて、ここに留まるか?` });
+    return;
   } else if (o.kind === 'tent') {
     if (o.label === 'テント増設') {
       if (!s.tentKnown.includes(at)) s.tentKnown.push(at);
@@ -802,29 +813,58 @@ function load(s: RunState, t: Team, o: Extract<Order, { kind: 'carry' }>): void 
 }
 
 // ---------------- 連絡への返事(S23・S25・S26・S34) ----------------
-export type Answer = 'go' | 'allwait' | 'retreat' | 'push' | 'bivouac' | 'force' | 'ahead' | 'again' | 'home' | 'ok' | 'eatpack' | 'endure';
+export type Answer =
+  | 'go'
+  | 'allwait'
+  | 'retreat'
+  | 'push'
+  | 'bivouac'
+  | 'forcehome'
+  | 'force'
+  | 'ahead'
+  | 'again'
+  | 'retry'
+  | 'other'
+  | 'home'
+  | 'stay'
+  | 'ok'
+  | 'eatpack'
+  | 'endure'
+  | 'newhome'
+  | 'oldhome';
 export const ANSWER_TEXT: Record<Answer, string> = {
   go: '今日の行動を始める',
   allwait: '全員待機',
   retreat: '了解、撤退してくれ',
   push: '申し訳ないが強行してくれ',
+  // 暗くなった(S26・S218。手本は3択: ビバーク/無理をしてでもキャンプへ帰る/強行。文は自作)
   bivouac: '了解、ビバークしてくれ',
+  forcehome: '夜道でもキャンプまで帰ってくれ',
   force: '夜も強行してくれ',
   // 探査の返事(S34。手本の3つ)
   ahead: '引き続き前方の探査を続けよ',
   again: '他のバリエーションルートは検討できないか?',
+  // 見つからなかったとき(S221。手本は3択: 帰還/別の地点を探査/もう一度。文は自作)
+  retry: 'もう一度探してみてくれ',
+  other: '別の地点を探査させる',
   home: '探査を終了し、キャンプに帰還せよ',
+  // 頂上まで届いたとき(S222。手本は2択: 帰還/その場で待機)・設営を終えたとき(S220)
+  stay: 'その場で待機してくれ',
   ok: '了解',
-  // 空腹(S91)。「食料パックから食べてくれ」はユーザーの記憶。我慢の文は自作
+  // 食事の時刻に携帯食料が足りない(S91・S219)。「食料パックから食べてくれ」はユーザーの記憶。我慢の文は自作
   eatpack: '食料パックから食べてくれ',
-  endure: 'すまないが、我慢してくれ',
+  endure: 'パックは開けるな。我慢してくれ',
+  // キャンプの設営を終えた(S220。手本は3択: ここを帰還先に/元のキャンプへ帰還/その場で待機。文は自作)
+  newhome: 'このキャンプを新しい帰還先とせよ',
+  oldhome: '元のキャンプに帰還してくれ',
 };
 export function answersFor(k: AskKind, a?: Ask): Answer[] {
   if (k === 'morning') return ['go', 'allwait'];
   if (k === 'dusk' || k === 'late') return ['retreat', 'push'];
-  if (k === 'dark') return ['bivouac', 'force'];
-  if (k === 'scout') return a && a.road === null ? ['again', 'home'] : ['ahead', 'again', 'home'];
-  if (k === 'hungry') return a && a.text === '腹が減った' ? ['eatpack', 'endure'] : ['endure'];
+  if (k === 'dark') return ['bivouac', 'forcehome', 'force'];
+  if (k === 'scout') return a?.road === null ? ['home', 'other', 'retry'] : a?.summit ? ['home', 'stay'] : ['ahead', 'again', 'home'];
+  if (k === 'hungry') return ['eatpack', 'endure'];
+  if (k === 'campdone') return ['newhome', 'oldhome', 'stay'];
   return ['ok'];
 }
 
@@ -856,11 +896,24 @@ export function answer(s: RunState, i: number, a: Answer): R {
     }
   }
   if (ask.kind === 'dark' && t) {
-    if (a === 'force') {
+    if (a === 'force' || a === 'forcehome') {
       t.force = true;
       t.bivouac = false;
-      log(s, `${teamName(t)}: 夜も強行`);
+      log(s, `${teamName(t)}: 夜も強行${a === 'forcehome' ? 'してキャンプへ帰る' : ''}`);
+      if (a === 'forcehome' && (t.at !== t.home || t.on)) {
+        const r = orderHome(s, t.id);
+        if (!r.ok) log(s, `${teamName(t)}: 帰れない(${r.why})`);
+      }
     } else t.bivouac = true;
+  }
+  if (ask.kind === 'campdone' && t) {
+    if (a === 'newhome') {
+      if (s.camps.includes(t.at)) t.home = t.at;
+      log(s, `${teamName(t)}: 帰還先を${ptName(s, t.at)}に変えた`);
+    } else if (a === 'oldhome') {
+      const r = orderHome(s, t.id);
+      if (!r.ok) log(s, `${teamName(t)}: 帰還できない(${r.why})`);
+    }
   }
   if (ask.kind === 'hungry' && t && a === 'eatpack') {
     // 止まってパックを開けて食べる。開けた残りは携帯食料として隊が持つ(推測)
@@ -873,14 +926,15 @@ export function answer(s: RunState, i: number, a: Answer): R {
   }
   if (ask.kind === 'scout' && t) {
     const road = s.roads.find((r) => r.id === ask.road);
+    // 'other'(別の地点を探査)と 'stay' はその場で止まる。別の地点は画面で選ぶ
     const r =
       a === 'ahead' && road
         ? orderScout(s, t.id, road.to)
-        : a === 'again'
+        : a === 'again' || a === 'retry'
           ? orderScout(s, t.id, t.at)
-          : t.at === t.home
-            ? OK
-            : orderHome(s, t.id);
+          : a === 'home' && t.at !== t.home
+            ? orderHome(s, t.id)
+            : OK;
     if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
   }
   return OK;
@@ -899,6 +953,34 @@ function terrainRate(s: RunState, t: Team): number {
   if (TERRAIN[ter].cls === '壁') v *= RULES.wallSpeedBase + teamAbility(s, t).wall / 100;
   v *= 1 + (RULES.workedBonus * (s.worked[linkId(L)] ?? 0)) / linkM(s.mountain, L);
   return v;
+}
+
+/**
+ * 隊の行き先・命令・残りの距離(S224。手本の隊の窓「C1↙帰還 109m」「6520m↖探査 67m」)。
+ * 歩いていないときは m が null(作業中・待機中)。up は行き先が今いる所より高いか
+ */
+export function heading(s: RunState, t: Team): { to: string; label: string; m: number | null; up: boolean } | null {
+  const o = t.order;
+  if (!o) return null;
+  const to = o.kind === 'carry' && o.loaded ? o.dest : o.to;
+  let m: number | null = null;
+  if (t.on || t.path.length) {
+    let cur = t.at;
+    let left = 0;
+    let i = 0;
+    if (t.on) {
+      left += linkM(s.mountain, linkOf(s, t.on.from, t.on.to)) - t.on.m;
+      cur = t.on.to;
+      i = t.path[0] === t.on.to ? 1 : 0;
+    }
+    for (; i < t.path.length; i++) {
+      left += linkM(s.mountain, linkOf(s, cur, t.path[i]!));
+      cur = t.path[i]!;
+    }
+    m = Math.round(left);
+  }
+  const here = t.on ? t.on.from : t.at;
+  return { to, label: o.label, m, up: pointOf(s.mountain, to).alt >= pointOf(s.mountain, here).alt };
 }
 
 /** いまの速さ(道の長さに沿った m/時): 荷の重さ・地形・夜・風を入れたもの */
@@ -942,21 +1024,30 @@ function walk(s: RunState, t: Team): void {
       t.at = t.on.to;
       t.on = null;
       t.path.shift();
-      if (!t.path.length) arrive(s, t);
+      if (!t.path.length) arrive(s, t, true);
       if (!t.path.length) return;
     }
   }
 }
-/** 行き先に着いた: 移動なら終わり。探査・工作はそこで始める */
-function arrive(s: RunState, t: Team): void {
+/**
+ * 行き先に着いた: 移動なら終わり。探査・工作はそこで始める。
+ * 探査とキャンプ設営は、歩いて着いたときに無線で知らせてくる(S215・S220。手本「目的地に到着しました。これより探査を開始します」
+ * 「キャンプ建設予定地に到着しました」。文は自作)。いる地点で始めるとき(もう一度の探査など)は知らせない(仮)
+ */
+function arrive(s: RunState, t: Team, walked = false): void {
   const o = t.order!;
   if (o.kind === 'move') {
     log(s, `${teamName(t)}: ${pointOf(s.mountain, t.at).name ?? '地点'}(${pointOf(s.mountain, t.at).alt}m)に着いた`);
     t.order = null;
     afterTask(s, t, o);
-  } else if (o.kind === 'scout') o.left = RULES.scoutMin;
-  else if (o.kind === 'work') o.working = true;
-  else if (o.kind === 'camp') o.left = RULES.campMin;
+  } else if (o.kind === 'scout') {
+    o.left = RULES.scoutMin;
+    if (walked) report(s, t, '目的地に着いた。これから探査を始める');
+  } else if (o.kind === 'work') o.working = true;
+  else if (o.kind === 'camp') {
+    o.left = RULES.campMin;
+    if (walked) report(s, t, 'キャンプを作る地点に着いた。これから設営する');
+  }
   else if (o.kind === 'tent') o.left = RULES.tentMin;
   else if (o.kind === 'level') o.left = RULES.levelMin;
   else if (o.kind === 'carry') {
@@ -972,7 +1063,7 @@ function arrive(s: RunState, t: Team): void {
 
 /** 1回の探査で道が見つかる見込み(S51: 探査の能力が低い・天気が悪いと見つかりにくい。式は仮) */
 export function scoutChance(s: RunState, t: Team): number {
-  let p = Math.min(RULES.scoutMax, RULES.scoutBase + teamAbility(s, t).scout / 100);
+  let p = Math.min(RULES.scoutMax, RULES.scoutBase + avgStat(s, t, 'scout') / 100);
   if (windAt(s, t.at) >= RULES.windSlow) p *= RULES.scoutBadWeather;
   return p;
 }
@@ -996,8 +1087,9 @@ function scoutDone(s: RunState, t: Team): void {
   const road: Road = { id: `r${s.roads.length + 1}`, from: t.at, to: pick.to, links: pick.links.map(linkId), confirmed: false };
   s.roads.push(road);
   s.known.push(...road.links);
-  const text = roadText(s, road);
-  s.asks.push({ kind: 'scout', team: t.id, road: road.id, text });
+  const summit = road.to === s.mountain.summit;
+  const text = roadText(s, road) + (summit ? '。頂上までの道を確保した。あとはアタックするだけだ' : '');
+  s.asks.push({ kind: 'scout', team: t.id, road: road.id, text, ...(summit ? { summit: true } : {}) });
   log(s, `${teamName(t)}: 探査「${text}」`);
 }
 /** 見つけた道の説明(S33): 長さ・地形・行き着く先・危険な近道・キャンプ適地 */
@@ -1036,9 +1128,14 @@ function work(s: RunState, t: Team): void {
     if (!t.on) {
       const l = nextWork(s, t.at, null);
       if (!l) {
+        // 確定したルートの先端まで工作した: 知らせて、自分で帰還する(S223。手本「これ以上先の登攀ルートは未定です。帰還します」)
         log(s, `${teamName(t)}: 工作が終わった(${pointOf(s.mountain, t.at).alt}m)`);
         t.order = null;
-        afterTask(s, t, o);
+        report(s, t, 'この先のルートはまだ確定していない。帰還する');
+        if (t.at !== t.home) {
+          const r = orderHome(s, t.id);
+          if (!r.ok) log(s, `${teamName(t)}: 帰還できない(${r.why})`);
+        }
         return;
       }
       const to = otherEnd(l, t.at);
@@ -1176,30 +1273,11 @@ function meal(s: RunState, t: Team): void {
     t.eating = MEAL_MIN;
     log(s, `${teamName(t)}: 食事(${ate}人)`);
   }
-}
-
-/**
- * 空腹(S91): 満腹度が下がった隊。キャンプなどで待機中ならそこの食料から勝手に食べる。
- * 外の隊で携帯食料がなければ「腹が減った」と言ってくる(きっかけは仮)。食料パックを持っていれば「食料パックから食べてくれ」と答えられる
- */
-function hungerCheck(s: RunState, t: Team): void {
-  if (t.eating || s.asks.some((a) => a.team === t.id)) return;
-  const low = teamMembers(s, t).some((m) => m.full < RULES.hungry);
-  if (!low) return;
-  for (const m of teamMembers(s, t)) m.ate = m.full >= RULES.hungry;
-  const here = waitingAt(s, t);
-  let ate = 0;
-  if (here) ate = feed(s, t, here, t.members.length) + feedFromPacks(s, t, here, here);
-  if (!ate && t.goods.meal > 0) ate = feed(s, t, t.goods, t.members.length);
-  if (ate) {
-    t.eating = MEAL_MIN;
-    log(s, `${teamName(t)}: 腹が減ったので食べた(${ate}人)`);
-    return;
+  // 携帯食料が足りず、食料パックを持っている: パックを開けてよいか聞いてくる(S91・S219。手本は食事の時刻 18:00 に出ている)
+  if (teamMembers(s, t).some((m) => !m.ate) && t.goods.pack > 0 && !s.asks.some((a) => a.team === t.id && a.kind === 'hungry')) {
+    s.asks.push({ kind: 'hungry', team: t.id, text: '携帯食料が足りない。食料パックを開けてよいか' });
+    log(s, `${teamName(t)}: 「食料パックを開けてよいか」`);
   }
-  if (s.min - t.hungryAt < RULES.hungryAgain) return;
-  t.hungryAt = s.min;
-  s.asks.push({ kind: 'hungry', team: t.id, text: t.goods.pack > 0 ? '腹が減った' : '腹が減ったが、食べる物がない' });
-  log(s, `${teamName(t)}: 「腹が減った」`);
 }
 
 /** 1刻み(10分)進める。返事待ちの連絡があれば進まない */
@@ -1219,8 +1297,6 @@ export function tick(s: RunState): boolean {
   }
   // 食事(S24)
   if (MEALS.includes(now)) for (const t of s.teams) meal(s, t);
-  // 空腹(S91): 1時間ごとに確かめる(仮)
-  if (now % 60 === 0) for (const t of s.teams) hungerCheck(s, t);
   // 引き上げの時刻を過ぎても長引いている(S25・S28)
   for (const t of s.teams) {
     if (t.order && !isReturn(t.order) && t.overdueDay !== d && isLate(s, t) && now >= retreatAt(s, t) + LATE_GRACE) {

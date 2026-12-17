@@ -68,7 +68,7 @@ describe('計画', () => {
     expect(MONTH_NOTE[6]).toContain('いちばん登りやすい');
   });
 
-  it('P4 登録は36人まで、山に連れて行けるのは24人まで。全員参加ボタン', () => {
+  it('P4・S202 登録は36人まで、山に連れて行けるのは24人まで。全員参加ボタン', () => {
     const p = fresh();
     const rng = new Rng(9);
     while (p.roster.length < ROSTER_MAX) expect(addMember(p, rng).ok).toBe(true);

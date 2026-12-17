@@ -103,14 +103,24 @@ describe('キャンプ', () => {
     expect(orderCamp(s, t.id, 'JS1', cap + 2).ok).toBe(true);
     let started = -1;
     let text = '';
-    for (let i = 0; i < 3000 && t.order; i++) {
+    let arrived = '';
+    let done: Ask | undefined;
+    for (let i = 0; i < 3000 && !done; i++) {
       runUntilStop(s, 1);
       while (s.asks.length) {
-        if (s.asks[0]!.kind === 'report') text = s.asks[0]!.text!;
-        answer(s, 0, reply(s.asks[0]!));
+        const a = s.asks[0]!;
+        if (a.kind === 'report') arrived = a.text!;
+        if (a.kind === 'campdone') {
+          done = a;
+          text = a.text!;
+          break;
+        }
+        answer(s, 0, reply(a));
       }
       if (started < 0 && t.at === 'JS1' && !t.on) started = s.min;
     }
+    // 着いたときに無線で知らせてくる(S220)
+    expect(arrived).toMatch(/これから設営する/);
     expect(s.camps).toContain('JS1');
     expect(s.tents.JS1).toBe(cap);
     expect(t.goods.tent).toBe(2); // 張れなかった分は持ったまま
@@ -345,13 +355,15 @@ describe('食事', () => {
     expect(s.stock.BCS!.meal).toBe(1 + MEALS_PER_PACK - 8);
   });
 
-  it('S91 外で携帯食料が切れて腹が減ると「腹が減った」。食料パックを持っていれば「食料パックから食べてくれ」で止まって食べ、残りは携帯食料として持つ', () => {
+  it('S91・S219・S87 食事の時刻に携帯食料が足りず食料パックを持っていると「パックを開けてよいか」と聞いてくる。開ければ止まって食べ、残りは携帯食料として持つ。我慢させれば食べずに続ける', () => {
     const s = setup();
     const t = crew(s, 3, 100);
     knowTo(s, 'JS2');
     load(s, t, 'pack', 1);
+    // 夕方の食事の少し前に出す(手本は 18:00 に聞いてくる)
+    s.min = Math.floor(s.min / 1440) * 1440 + 17 * 60;
+    t.pushedDay = Math.floor(s.min / 1440) + 1;
     orderMove(s, t.id, 'JS2');
-    for (const mb of teamMembers(s, t)) mb.full = RULES.hungry + 0.1;
     let ask: Ask | undefined;
     for (let i = 0; i < 200 && !ask; i++) {
       runUntilStop(s, 1);
@@ -359,15 +371,33 @@ describe('食事', () => {
       if (a?.kind === 'hungry') ask = a;
       else if (a) answer(s, 0, reply(a));
     }
-    expect(ask!.text).toBe('腹が減った');
+    expect(MEALS).toContain(tod(s.min));
+    expect(ask!.text).toMatch(/食料パックを開けてよいか/);
     expect(answersFor('hungry', ask)).toEqual(['eatpack', 'endure']);
-    answer(s, 0, 'eatpack');
+    answer(s, s.asks.indexOf(ask!), 'eatpack');
     expect(t.goods.pack).toBe(0);
     expect(t.goods.meal).toBe(MEALS_PER_PACK - 3);
     expect(t.eating).toBeGreaterThan(0);
     expect(t.order).not.toBeNull(); // 食べ終われば続ける
-    // パックがなければ我慢しかない
-    expect(answersFor('hungry', { kind: 'hungry', team: t.id, text: '腹が減ったが、食べる物がない' })).toEqual(['endure']);
+  });
+
+  it('S92 携帯食料もパックも持たない隊は、食事の時刻に聞いてこず、食べずに動き続ける', () => {
+    const s = setup();
+    const t = crew(s, 3, 100);
+    knowTo(s, 'JS2');
+    s.min = Math.floor(s.min / 1440) * 1440 + 17 * 60;
+    t.pushedDay = Math.floor(s.min / 1440) + 1;
+    orderMove(s, t.id, 'JS2');
+    let saw = false;
+    for (let i = 0; i < 12; i++) {
+      runUntilStop(s, 1);
+      while (s.asks.length) {
+        if (s.asks[0]!.kind === 'hungry') saw = true;
+        answer(s, 0, reply(s.asks[0]!));
+      }
+    }
+    expect(saw).toBe(false);
+    expect(t.eating).toBe(0);
   });
 
   it('満腹度: 0〜99。じっとしていると 99→0 が約4日と3時間。10を切ると体力が減る', () => {
