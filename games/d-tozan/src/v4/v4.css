@@ -80,3 +80,11 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .ask { border: 2px solid var(--red); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; background: var(--bg); }
 .ask p { margin: 0 0 4px; }
 .asks { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-bottom: 8px; } .asks .ask { margin: 0; }
+
+/* 1d: 見つけた道・地点の窓(S52・S207) */
+.roads { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.roads li { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.tag { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--ink); color: var(--bg); font-size: 12px; }
+.pt { display: grid; gap: 4px; padding: 8px 10px; margin-bottom: 10px; border: 2px solid var(--red); border-radius: 8px; background: var(--panel); }
+.gauge { display: grid; grid-template-columns: 7em 1fr 3em; align-items: center; gap: 6px; font-size: 13px; }
+.gauge .bar { height: 9px; }

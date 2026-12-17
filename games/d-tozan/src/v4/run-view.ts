@@ -1,6 +1,6 @@
-// D 登山(作り直し)の作戦の画面(第1期 1c): 時計・地図・隊の窓・編成・命令・無線の連絡。
-// 探査(1d)・キャンプと荷揚げ(1e)・天気とアタックと撤収(1f)の画面はこの上に足す。番号は docs/d-checklist.md。
-import { type TMountain, linkId, pointOf } from '../../../../packages/core/src/tozan/map';
+// D 登山(作り直し)の作戦の画面(第1期 1c・1d): 時計・地図・隊の窓・編成・命令・無線の連絡・探査・確定・工作・地点の窓。
+// キャンプと荷揚げ(1e)・天気とアタックと撤収(1f)の画面はこの上に足す。番号は docs/d-checklist.md。
+import { type TMountain, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
 import { ITEM, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
 import {
   ANSWER_TEXT,
@@ -14,6 +14,11 @@ import {
   answersFor,
   canForm,
   clock,
+  confirmRoad,
+  orderScout,
+  orderWork,
+  roadText,
+  scoutable,
   isDark,
   moveGoods,
   moveMember,
@@ -37,6 +42,12 @@ const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 const STOCK_NAME = (k: keyof Stock) => (k === 'meal' ? '携帯食料' : ITEM[k].name);
 /** 1刻み(10分)を進める間隔(ms) */
 const STEP_MS = 150;
+const PICK_HELP = {
+  move: '地図で行き先を選んでください(分かっている道でつながった地点だけ)。',
+  home: '地図で帰還先のキャンプを選んでください。',
+  scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
+  work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
+} as const;
 
 export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement): void {
   const m: TMountain = s.mountain;
@@ -44,7 +55,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   let running = false;
   let timer = 0;
   /** 地図で行き先を選んでいる命令 */
-  let picking: 'move' | 'home' | null = null;
+  let picking: 'move' | 'home' | 'scout' | 'work' | null = null;
+  /** 地点の窓に出す地点(S207) */
+  let pt: string | null = null;
   let msg = '';
 
   const pname = (id: string) => pointOf(m, id).name ?? `${pointOf(m, id).alt}m 地点`;
@@ -77,18 +90,33 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       return [40 + p.x * (S - 80), 40 + p.y * (S - 80)] as const;
     };
     const k = known();
+    const conf = new Set(s.roads.filter((r) => r.confirmed).flatMap((r) => r.links));
     let g = '';
+    // 見つけただけの道は点線、確定した道は実線、工作の済んだ所は青の太線(S33・S52・S71)
     for (const l of m.links) {
-      if (!k.has(linkId(l))) continue;
+      const id = linkId(l);
+      if (!k.has(id)) continue;
       const [x1, y1] = P(l.a);
       const [x2, y2] = P(l.b);
-      g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>`;
+      const c = conf.has(id);
+      g += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--ink)" stroke-width="${c ? 6 : 4}" stroke-linecap="round" ${c ? '' : 'stroke-dasharray="10 10" opacity=".6"'}/>`;
+      const w = s.worked[id] ?? 0;
+      if (w > 0) {
+        const f = Math.min(1, w / linkM(m, l));
+        // 工作は登る向きに進めるので、低い方の端から済んだ長さの割合だけ描く
+        const fromB = pointOf(m, l.b).alt < pointOf(m, l.a).alt;
+        const [sx, sy] = fromB ? [x2, y2] : [x1, y1];
+        const [ex, ey] = fromB ? [x1, y1] : [x2, y2];
+        g += `<line x1="${sx}" y1="${sy}" x2="${sx + (ex - sx) * f}" y2="${sy + (ey - sy) * f}" stroke="var(--blue)" stroke-width="10" stroke-linecap="round" opacity=".75"/>`;
+      }
     }
     for (const id of shownPoints()) {
       const p = pointOf(m, id);
       const [x, y] = P(id);
       const camp = s.camps.includes(id);
-      g += `<g data-pt="${id}" style="cursor:${picking ? 'pointer' : 'default'}"><circle cx="${x}" cy="${y}" r="${camp ? 15 : 9}" fill="${camp ? 'var(--ink)' : 'var(--bg)'}" stroke="var(--ink)" stroke-width="4"/><circle cx="${x}" cy="${y}" r="26" fill="transparent"/>`;
+      const can = picking === 'scout' && scoutable(s, id) ? `<circle cx="${x}" cy="${y}" r="20" fill="none" stroke="var(--green)" stroke-width="5"/>` : '';
+      const mark = can + (id === pt ? `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="var(--red)" stroke-width="4"/>` : '');
+      g += `<g data-pt="${id}" style="cursor:pointer">${mark}<circle cx="${x}" cy="${y}" r="${camp ? 15 : 9}" fill="${camp ? 'var(--ink)' : 'var(--bg)'}" stroke="var(--ink)" stroke-width="4"/><circle cx="${x}" cy="${y}" r="26" fill="transparent"/>`;
       if (p.name || camp) g += `<text x="${x + 20}" y="${y - 12}">${esc(p.name ?? '')} ${p.alt}m</text>`;
       g += '</g>';
     }
@@ -147,18 +175,48 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         <button type="button" data-o="bc">BC帰還</button>
         <button type="button" data-o="stop" ${t.order ? '' : 'disabled'}>停止</button>
         <button type="button" data-o="sethome" class="${picking === 'home' ? 'on' : ''}">帰還先変更…</button>
-        <button type="button" disabled title="1d で作る">探査…</button>
-        <button type="button" disabled title="1d で作る">工作…</button>
+        <button type="button" data-o="scout" class="${picking === 'scout' ? 'on' : ''}">探査…</button>
+        <button type="button" data-o="work" class="${picking === 'work' ? 'on' : ''}">工作…</button>
         <button type="button" disabled title="1e で作る">運搬…</button>
         <button type="button" disabled title="1e で作る">キャンプ…</button>
         <button type="button" disabled title="1f で作る">アタック</button>
       </div>
-      ${picking ? `<p class="k">地図で地点を選んでください(分かっている道でつながった地点だけ)。<button type="button" class="small quiet" data-o="cancel">やめる</button></p>` : ''}
+      ${picking ? `<p class="k">${PICK_HELP[picking]}<button type="button" class="small quiet" data-o="cancel">やめる</button></p>` : ''}
       <h3>隊員 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>${bars}
       <h3>物資</h3>${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
   }
 
-  // ---------- 連絡(S23・S25・S26) ----------
+  // ---------- 見つけた道と確定(S52) ----------
+  function roadBox(): string {
+    if (!s.roads.length) return '';
+    const rows = s.roads
+      .map(
+        (r) => `<li class="${r.confirmed ? '' : 'k'}"><b>${esc(pname(r.from))} → ${esc(pname(r.to))}</b>
+        ${r.confirmed ? '<span class="tag">確定</span>' : `<button type="button" class="small" data-cf="${r.id}">確定</button>`}<br><span class="k">${esc(roadText(s, r))}</span></li>`,
+      )
+      .join('');
+    return `<h3>見つけた道</h3><ul class="roads">${rows}</ul>`;
+  }
+
+  // ---------- 地点の窓(S207・S42) ----------
+  function pointBox(): string {
+    if (!pt) return '';
+    const p = pointOf(m, pt);
+    const gauge = (name: string, v: number) =>
+      `<span class="gauge" title="${name} ${v}%"><span class="k">${name}</span><span class="bar safe"><i style="width:${v}%"></i></span><span class="num">${v}%</span></span>`;
+    const ways = m.links
+      .filter((l) => (l.a === pt || l.b === pt) && s.known.includes(linkId(l)))
+      .map((l) => `${linkTerrain(m, l, pt!)}`)
+      .join('・');
+    return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${p.t}${p.good ? '・キャンプ適地' : ''}</span>
+      <span class="k">風速 ${windAt(s, pt)}m/s 気温 —(天気は 1f で作る)</span>
+      <span class="k">テント ${'⛺'.repeat(Math.min(p.tent, 5))}${p.tent > 5 ? `×${p.tent}` : ''}${p.tent ? '' : '張れない'}</span>
+      ${gauge('雪崩の安全度', p.av)}${gauge('落石の安全度', p.rock)}
+      ${ways ? `<span class="k">分かっている道: ${esc(ways)}</span>` : ''}
+      <button type="button" class="small quiet" data-ptclose="1">閉じる</button></div>`;
+  }
+
+  // ---------- 連絡(S23・S25・S26・S33・S34・S49・S74) ----------
   function askBox(a: Ask, i: number): string {
     const t = a.team ? team(s, a.team) : undefined;
     const text =
@@ -167,9 +225,13 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         : a.kind === 'dusk'
           ? `${t ? teamName(t) : ''}「撤退したい」`
           : a.kind === 'late'
-          ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
-          : `${t ? teamName(t) : ''}「暗くなったのでビバークする」`;
-    return `<div class="ask"><p><b>無線</b> ${esc(text)}</p><div class="row">${answersFor(a.kind)
+            ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
+            : a.kind === 'dark'
+              ? `${t ? teamName(t) : ''}「暗くなったのでビバークする」`
+              : a.kind === 'scout'
+                ? `${t ? teamName(t) : ''}(探査)「${a.text ?? ''}」${a.road ? ' ※確定は「見つけた道」から' : ''}`
+                : `${t ? teamName(t) : ''}「${a.text ?? ''}」`;
+    return `<div class="ask"><p><b>無線</b> ${esc(text)}</p><div class="row">${answersFor(a.kind, a)
       .map((x) => `<button type="button" data-ans="${i}" data-a="${x}">${ANSWER_TEXT[x]}</button>`)
       .join('')}</div></div>`;
   }
@@ -186,7 +248,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       .map((l) => `<li><time>${clockAt(l.min)}</time>${esc(l.text)}</li>`)
       .join('');
     app.innerHTML = `${s.asks.length ? `<div class="asks">${s.asks.map(askBox).join('')}</div>` : ''}<div class="op"><div>${mapSvg()}<ol class="log">${logs}</ol></div>
-      <div class="side"><div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${teamBox(t)}</div></div>`;
+      <div class="side"><div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
   }
   function clockAt(min: number): string {
     const keep = s.min;
@@ -211,7 +273,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose]');
     if (!el) return;
     const d = el.dataset;
     const t = team(s, sel)!;
@@ -226,10 +288,22 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       sel = d.tm;
       picking = null;
     } else if (d.pt && picking) {
-      act(picking === 'move' ? orderMove(s, t.id, d.pt) : setHome(s, t.id, d.pt));
+      act(
+        picking === 'move'
+          ? orderMove(s, t.id, d.pt)
+          : picking === 'home'
+            ? setHome(s, t.id, d.pt)
+            : picking === 'scout'
+              ? orderScout(s, t.id, d.pt)
+              : orderWork(s, t.id, d.pt),
+      );
       picking = null;
-    } else if (d.o) {
-      if (d.o === 'move' || d.o === 'sethome') picking = picking === (d.o === 'move' ? 'move' : 'home') ? null : d.o === 'move' ? 'move' : 'home';
+    } else if (d.pt) pt = pt === d.pt ? null : d.pt;
+    else if (d.ptclose) pt = null;
+    else if (d.cf) act(confirmRoad(s, d.cf));
+    else if (d.o) {
+      const want = ({ move: 'move', sethome: 'home', scout: 'scout', work: 'work' } as const)[d.o as 'move'];
+      if (want) picking = picking === want ? null : want;
       else if (d.o === 'cancel') picking = null;
       else if (d.o === 'home') act(orderHome(s, t.id));
       else if (d.o === 'bc') act(orderBC(s, t.id));
