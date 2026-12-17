@@ -39,6 +39,7 @@ function setup(seed = 1): RunState {
   autoBuy(p);
   const s = startRun(p, seed);
   s.windDay = Array(60).fill(0); // 天気の影響を外す(S51 の天気は別に確かめる)
+  s.weather = [];
   answer(s, 0, 'go');
   return s;
 }

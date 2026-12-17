@@ -44,8 +44,18 @@ function setup(month = 6, seed = 1): RunState {
   chooseMonth(p, month);
   joinAll(p);
   autoBuy(p);
-  return startRun(p, seed);
+  const s = startRun(p, seed);
+  // 天気の影響を外す(天気は tozan-weather.test.ts で確かめる)
+  s.weather = [];
+  s.windDay = [];
+  return s;
 }
+/** 頂上の1つ手前の地点(頂上へはアタックでだけ入れる。S164) */
+const belowSummit = () => {
+  const p = shortest(m, 'BCS', 'SUM')!;
+  const last = p.at(-1)!;
+  return last.a === 'SUM' ? last.b : last.a;
+};
 /** 南稜の道を BC から to まで分かっていることにする(探査は 1d) */
 function knowTo(s: RunState, to: string) {
   for (const l of shortest(m, 'BCS', to)!) s.known.push(linkId(l));
@@ -451,7 +461,7 @@ describe('1日の流れ', () => {
     knowTo(s, 'SUM');
     const t = lateTeam(s);
     heavy(s, t.id);
-    orderMove(s, t.id, 'SUM');
+    orderMove(s, t.id, belowSummit());
     runUntilStop(s, 200);
     expect(tod(s.min)).toBe(13 * 60 + LATE_GRACE);
     expect(s.asks).toEqual([{ kind: 'dusk', team: t.id }]);
@@ -467,7 +477,7 @@ describe('1日の流れ', () => {
       knowTo(s, 'SUM');
       const t = smallTeam(s);
       heavy(s, t.id);
-      orderMove(s, t.id, 'SUM');
+      orderMove(s, t.id, belowSummit());
       runUntilStop(s, 200);
       answer(s, 0, 'push');
       runUntilStop(s, 200);

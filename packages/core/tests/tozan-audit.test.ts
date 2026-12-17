@@ -38,6 +38,7 @@ function setup(seed = 1): RunState {
   autoBuy(p);
   const s = startRun(p, seed);
   s.windDay = Array(60).fill(0);
+  s.weather = []; // 天気の影響を外す(天気は tozan-weather.test.ts で確かめる)
   answer(s, 0, 'go');
   return s;
 }
