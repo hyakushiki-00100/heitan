@@ -37,6 +37,7 @@ function setup(seed = 1): RunState {
   autoBuy(p);
   const s = startRun(p, seed);
   s.weather = [];
+  for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
   s.windDay = [];
   answer(s, 0, 'go');
   return s;

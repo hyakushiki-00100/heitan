@@ -104,6 +104,29 @@ export const RULES = {
   moraleHungry: -4,
   /** 食べると戻る士気(1食。仮) */
   moraleMeal: 10,
+  // ---- 2a: 高度順応・高度障害・睡眠・酸素(S110〜S113・S131〜S138・S231。量は仮) ----
+  /** 眠っている間に1時間で上がる順応高度(m)。登った所までしか上がらない(仮) */
+  accRate: 50,
+  /** 順応高度より 1000m 高い所に1時間いると、高度障害が出る(1段階進む)見込み(仮) */
+  amsRate: 0.12,
+  /** 酸素を吸っている間の、高度障害の出方・進み方の倍率(S112「抑える。完全には止められない」。倍率は仮) */
+  amsOxy: 0.3,
+  /** 順応高度より低い所で休んでいると1段階治る時間(時間)。BC は早い(S126「BC で休養で完治」。仮) */
+  amsHealBC: 8,
+  amsHeal: 16,
+  /** 中度の高度障害の隊員がいる隊の速さの倍率(S133「動きが鈍くなる」。仮) */
+  amsSlow: 0.7,
+  /** 意識のない隊員を運ぶ重さ(kg)と速さの倍率(S130・S134・S151「極端に落ちる」。重さは手本の遺体60kg を借りた。仮) */
+  carriedKg: 60,
+  carriedSlow: 0.5,
+  /** 睡眠 0〜99(手本の個人画面の「睡眠」)。起きていると1時間に減り、眠ると増える(仮) */
+  sleepLoss: 3,
+  sleepGain: 12,
+  /** これを下回ると睡眠不足: 朝になっても昼まで眠ったまま動けない(S138。境目は仮) */
+  sleepLow: 35,
+  sleepUntil: 12 * 60,
+  /** 酸素ボンベ1本で隊員1人が吸える時間(分。S112 手本どおり 12時間) */
+  oxyMin: 720,
 };
 
 /** 壁を進むのに要る隊の登壁(いちばん高い1人。S49)。足りないと「どうしても進めません」。境目は仮(氷雪壁は岩壁より登りやすい) */
@@ -131,6 +154,18 @@ export interface RMember extends Member {
   /** この食事でもう食べたか(食事のたびに付け直す) */
   ate?: boolean;
   team: string;
+  /** 順応高度(m。S110・S131)。眠っている間に、登った高さ(high)まで少しずつ上がる */
+  acc: number;
+  /** この遠征で登ったいちばん高い所(m) */
+  high: number;
+  /** 高度障害 0=なし 1=軽度 2=中度 3=重度(S126・S132〜S134) */
+  ams: number;
+  /** 順応高度より低い所で休んだ時間(時間)。1段階治るまで数える */
+  amsRest: number;
+  /** 睡眠 0〜99(S138) */
+  sleep: number;
+  /** 順応が済んだと知らせたキャンプ(S110・S231) */
+  accDone: string[];
 }
 /**
  * 命令(S19 のうち動くもの: 移動・帰還・BC帰還・探査・工作。停止は命令を消す)。
@@ -192,8 +227,14 @@ export interface Team {
   windDay: number;
   /** 「腹が減った」を最後に言った時刻(分) */
   hungryAt: number;
+  /** 使用中の酸素(S113): 残りを「隊員1人が吸える分」で持つ。本数 = 切り上げ(残り ÷ 720) */
+  oxyLeft: number;
+  /** 最後に使い始めた本数(切れたとき「続けて使う」の本数) */
+  oxyN: number;
+  /** 睡眠不足で、この時刻(分)まで眠ったまま動けない(S138) */
+  sleepUntil: number;
 }
-export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry' | 'campdone' | 'omen' | 'wind';
+export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry' | 'campdone' | 'omen' | 'wind' | 'ams' | 'hurt' | 'oxy';
 export interface Ask {
   kind: AskKind;
   team?: string;
@@ -205,6 +246,8 @@ export interface Ask {
   text?: string;
   /** 'scout': 見つけた道が頂上に届いた(S222) */
   summit?: boolean;
+  /** 'ams'・'hurt': 誰が */
+  member?: string;
 }
 export interface RunState {
   mountain: TMountain;
@@ -301,7 +344,22 @@ export function startRun(plan: Plan, seed: number): RunState {
   const bc = plan.bc!;
   const members: RMember[] = plan.roster
     .filter((m) => plan.party.includes(m.id))
-    .map((m) => ({ ...m, stats: { ...m.stats }, life: 100, stamina: 100, full: RULES.fullMax, morale: 100, team: 't1' }));
+    .map((m) => ({
+      ...m,
+      stats: { ...m.stats },
+      life: 100,
+      stamina: 100,
+      full: RULES.fullMax,
+      morale: 100,
+      team: 't1',
+      // 順応高度は BC の高さから始める(仮。手本の個人画面は遠征前に 0m と出るが、BC で全員が障害になるわけではない)
+      acc: pointOf(plan.mountain, bc).alt,
+      high: pointOf(plan.mountain, bc).alt,
+      ams: 0,
+      amsRest: 0,
+      sleep: 99,
+      accDone: [],
+    }));
   const leader = members.reduce((a, b) => (b.stats.lead > a.stats.lead ? b : a)).id;
   const t: Team = {
     id: 't1',
@@ -321,6 +379,9 @@ export function startRun(plan: Plan, seed: number): RunState {
     eating: 0,
     windDay: 0,
     hungryAt: -Infinity,
+    oxyLeft: 0,
+    oxyN: 0,
+    sleepUntil: 0,
   };
   const s: RunState = {
     mountain: plan.mountain,
@@ -363,6 +424,20 @@ export function startRun(plan: Plan, seed: number): RunState {
 // ---------------- 隊の能力(S18) ----------------
 /** 1人が運べる重さ(kg。仮) */
 export const memberCap = (m: Member): number => RULES.capBase + m.stats.carry * RULES.capPer;
+/** 意識がない(自分で動けない。重度の高度障害。2b で凍傷・気絶なども足す) */
+export const isDown = (m: RMember): boolean => m.ams >= 3;
+/** 山側(上)へ動けない隊員(中度以上の高度障害。S133・S141) */
+export const cannotClimb = (m: RMember): boolean => m.ams >= 2;
+/** 使用中の酸素の本数 */
+export const oxyBottles = (t: Team): number => Math.ceil(t.oxyLeft / RULES.oxyMin);
+/** 隊のいる高さ(m)。道の途中は進んだ割合で両端の間 */
+export function altOf(s: RunState, t: Team): number {
+  if (!t.on) return pointOf(s.mountain, t.at).alt;
+  const a = pointOf(s.mountain, t.on.from).alt;
+  const b = pointOf(s.mountain, t.on.to).alt;
+  const len = linkM(s.mountain, linkOf(s, t.on.from, t.on.to));
+  return Math.round(a + ((b - a) * t.on.m) / len);
+}
 const minStat = (s: RunState, t: Team, k: Stat) => Math.min(...teamMembers(s, t).map((m) => m.stats[k]));
 const avgStat = (s: RunState, t: Team, k: Stat) => Math.round(teamMembers(s, t).reduce((a, m) => a + m.stats[k], 0) / t.members.length);
 export interface TeamAbility {
@@ -383,8 +458,9 @@ export interface TeamAbility {
 }
 export function teamAbility(s: RunState, t: Team): TeamAbility {
   const speed = Math.round(RULES.speedScale * (0.7 + minStat(s, t, 'climb') / 200));
-  const cap = Math.round(teamMembers(s, t).reduce((a, m) => a + memberCap(m), 0));
-  const load = stockKg(t.goods);
+  // 意識のない隊員は運べず、運ばれる重さになる(S130・S134。仮)
+  const cap = Math.round(teamMembers(s, t).reduce((a, m) => a + (isDown(m) ? 0 : memberCap(m)), 0));
+  const load = stockKg(t.goods) + oxyBottles(t) * ITEM.oxy.kg + teamMembers(s, t).filter(isDown).length * RULES.carriedKg;
   // 速度 = 基本速度 ×(1 − 0.5 × 荷重 ÷ 運搬上限)。上限を超えると動けない(手本の画面で検算した式。§3.8)
   const speedLoaded = load > cap ? 0 : Math.round(speed * (1 - (0.5 * load) / cap));
   return {
@@ -413,7 +489,7 @@ export function newTeam(s: RunState, from: string, ids: string[]): R & { team?: 
   const leader = ids.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
   const cap = leadCap(member(s, leader).stats.lead);
   if (ids.length > cap) return NO(`統率が足りない(${member(s, leader).name}が率いられるのは${cap}人まで)`);
-  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, windDay: 0, hungryAt: -Infinity };
+  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, windDay: 0, hungryAt: -Infinity, oxyLeft: 0, oxyN: 0 };
   s.nextTeam++;
   src.members = src.members.filter((id) => !ids.includes(id));
   if (!src.members.includes(src.leader)) src.leader = src.members.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
@@ -437,6 +513,7 @@ export function moveMember(s: RunState, id: string, to: string): R {
   m.team = dst.id;
   if (!src.members.length) {
     for (const k of STOCK_KEYS) dst.goods[k] += src.goods[k];
+    dst.oxyLeft += src.oxyLeft;
     s.teams = s.teams.filter((t) => t !== src);
   } else if (src.leader === id) {
     src.leader = src.members.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
@@ -555,6 +632,10 @@ function give(s: RunState, t: Team, o: Order): R {
   // 頂上にはアタックでだけ入れる(S164・S206)
   if (o.to === s.mountain.summit && o.kind !== 'attack') return NO('頂上へはアタックでだけ行ける');
   if (ab.load > ab.cap) return NO(`荷が重すぎて動けない(${Math.round(ab.load)}/${ab.cap}kg)`);
+  // 中度以上の障害の隊員がいると、山側(上)へは動けない(S133・S141。行き先が今より高い命令を断る)
+  const weak = teamMembers(s, t).find(cannotClimb);
+  if (weak && pointOf(s.mountain, o.to).alt > altOf(s, t)) return NO(`${weak.name}の具合が悪く、上へは行けない(BC帰還・停止・下のキャンプへ)`);
+  if (teamMembers(s, t).every(isDown)) return NO('全員が意識を失っていて動けない');
   const wasOn = !!t.on;
   const r = routeTo(s, t, o.to);
   if (!r.ok) return r;
@@ -718,6 +799,59 @@ export function withdraw(s: RunState): R {
 export const orderHome = (s: RunState, teamId: string): R => orderMove(s, teamId, team(s, teamId)?.home ?? s.bc, '帰還');
 /** BC帰還(S19) */
 export const orderBC = (s: RunState, teamId: string): R => orderMove(s, teamId, s.bc, 'BC帰還');
+
+/** いちばん近い下のキャンプへ(S144 の3択の1つ。分かっている道でたどれる、今より低いキャンプのうち近いもの) */
+export function orderDown(s: RunState, teamId: string): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  const here = altOf(s, t);
+  const start = t.on ? t.on.from : t.at;
+  let best: string | null = null;
+  let bestM = Infinity;
+  for (const c of s.camps) {
+    if (pointOf(s.mountain, c).alt >= here) continue;
+    const p = knownPath(s, start, c);
+    if (!p) continue;
+    let m = 0;
+    let cur = start;
+    for (const nx of p) {
+      m += linkM(s.mountain, linkOf(s, cur, nx));
+      cur = nx;
+    }
+    if (m < bestM) [best, bestM] = [c, m];
+  }
+  if (!best) return NO('下にキャンプがない');
+  return orderMove(s, teamId, best, 'キャンプ移動');
+}
+
+/**
+ * 酸素を使い始める(S112・S113): 隊が持つボンベのうち n 本を使用中にする。隊員全員が吸い、1本で1人12時間。
+ * 手本では編成の画面で本数を決める(止まっている隊だけ)。切れたときの「続けて使う」は動いていても使える
+ */
+export function useOxygen(s: RunState, teamId: string, n: number, anytime = false): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  if (!anytime && !canForm(t)) return NO('移動中・作業中の隊は酸素の本数を変えられない');
+  if (!Number.isInteger(n) || n < 1) return NO('本数は1以上');
+  if (t.goods.oxy < n) return NO(`酸素ボンベが足りない(${t.goods.oxy}本)`);
+  t.goods.oxy -= n;
+  t.oxyLeft += n * RULES.oxyMin;
+  t.oxyN = n;
+  log(s, `${teamName(t)}: 酸素を${n}本使い始めた`);
+  return OK;
+}
+/** 使用中止(S113): 使用中のボンベを未使用に戻す。吸いかけの1本は使い切ったものとする(仮) */
+export function stopOxygen(s: RunState, teamId: string): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  if (!canForm(t)) return NO('移動中・作業中の隊は酸素の本数を変えられない');
+  if (t.oxyLeft <= 0) return NO('酸素を使っていない');
+  const back = Math.floor(t.oxyLeft / RULES.oxyMin);
+  t.goods.oxy += back;
+  t.oxyLeft = 0;
+  log(s, `${teamName(t)}: 酸素の使用をやめた(${back}本を戻した)`);
+  return OK;
+}
 /** 停止(S19): 命令をやめて、その場(道の途中ならそこ)で止まる */
 export function orderStop(s: RunState, teamId: string): R {
   const t = team(s, teamId);
@@ -947,7 +1081,14 @@ export type Answer =
   | 'endure'
   | 'newhome'
   | 'oldhome'
-  | 'shelter';
+  | 'shelter'
+  | 'amshome'
+  | 'amsrest'
+  | 'amsgo'
+  | 'tobc'
+  | 'down'
+  | 'oxymore'
+  | 'oxysave';
 export const ANSWER_TEXT: Record<Answer, string> = {
   go: '今日の行動を始める',
   allwait: '全員待機',
@@ -975,6 +1116,16 @@ export const ANSWER_TEXT: Record<Answer, string> = {
   oldhome: '元のキャンプに帰還してくれ',
   // 強風で行動が困難(S109・S226。手本は2択: その場で安全を確保/強行。文は自作。強行は「申し訳ないが強行してくれ」と同じ)
   shelter: '了解。その場で安全を確保してくれ',
+  // 軽い高度障害(S132・S232。手本は3択: 無理せず帰還/待機して休む/無理しないで続ける。文は自作)
+  amshome: '無理をせず帰還してくれ',
+  amsrest: 'その場で止まって休んでくれ',
+  amsgo: '様子を見ながら続けてくれ',
+  // 中度・重度(S133・S134・S144。wiki の3択: BC帰還/その場で停止/最寄りの谷側キャンプへ。文は自作)
+  tobc: 'BC まで下ろしてくれ',
+  down: 'いちばん近い下のキャンプへ下りてくれ',
+  // 酸素が切れた(S113。続けるか温存するか。文は自作)
+  oxymore: '予備のボンベを続けて使ってくれ',
+  oxysave: '残りは温存してくれ',
 };
 export function answersFor(k: AskKind, a?: Ask): Answer[] {
   if (k === 'morning') return ['go', 'allwait'];
@@ -984,6 +1135,9 @@ export function answersFor(k: AskKind, a?: Ask): Answer[] {
   if (k === 'hungry') return ['eatpack', 'endure'];
   if (k === 'campdone') return ['newhome', 'oldhome', 'stay'];
   if (k === 'wind') return ['shelter', 'push'];
+  if (k === 'ams') return ['amshome', 'amsrest', 'amsgo'];
+  if (k === 'hurt') return ['tobc', 'stay', 'down'];
+  if (k === 'oxy') return ['oxymore', 'oxysave'];
   return ['ok'];
 }
 
@@ -1030,6 +1184,18 @@ export function answer(s: RunState, i: number, a: Answer): R {
     t.path = [];
     log(s, `${teamName(t)}: その場で安全を確保して待つ`);
   }
+  if (ask.kind === 'ams' && t) {
+    const r = a === 'amshome' ? (t.at !== t.home || t.on ? orderHome(s, t.id) : OK) : a === 'amsrest' ? orderStop(s, t.id) : OK;
+    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+  }
+  if (ask.kind === 'hurt' && t) {
+    const r = a === 'tobc' ? orderBC(s, t.id) : a === 'down' ? orderDown(s, t.id) : OK;
+    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+  }
+  if (ask.kind === 'oxy' && t && a === 'oxymore') {
+    const r = useOxygen(s, t.id, Math.max(1, Math.min(t.oxyN, t.goods.oxy)), true);
+    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+  }
   if (ask.kind === 'campdone' && t) {
     if (a === 'newhome') {
       if (s.camps.includes(t.at)) t.home = t.at;
@@ -1065,7 +1231,8 @@ export function answer(s: RunState, i: number, a: Answer): R {
 }
 
 // ---------------- 1刻み進める ----------------
-const moving = (t: Team) => !!t.order && !t.eating && !t.bivouac;
+/** 睡眠不足で昼まで眠ったまま(S138)のあいだは動かない */
+const moving = (t: Team, now = Infinity) => !!t.order && !t.eating && !t.bivouac && !(now < t.sleepUntil);
 
 /** 地形の速さ: いま歩いているつながりの地形(S40)。壁は登壁が効く(S39)。工作が済んでいれば速い(S55) */
 function terrainRate(s: RunState, t: Team): number {
@@ -1115,6 +1282,10 @@ export function speedNow(s: RunState, t: Team): number {
   if (windAt(s, t.at) >= RULES.windSlow) v *= RULES.windSlowRate;
   // 雪の日は風がなくても遅い(S104〜S106。倍率は仮)
   v *= WEATHER_RULES[weatherNow(s).kind].speed;
+  // 中度の高度障害の隊員がいると鈍い(S133)。意識のない隊員を運ぶと極端に遅い(S151。倍率は仮)
+  const ms = teamMembers(s, t);
+  if (ms.some((m) => m.ams === 2)) v *= RULES.amsSlow;
+  if (ms.some(isDown)) v *= ms.every(isDown) ? 0 : RULES.carriedSlow;
   return v;
 }
 
@@ -1215,6 +1386,7 @@ function joined(s: RunState, t: Team, targetId: string): void {
   for (const id of t.members) member(s, id).team = u.id;
   u.members.push(...t.members);
   for (const k of STOCK_KEYS) u.goods[k] += t.goods[k];
+  u.oxyLeft += t.oxyLeft;
   s.teams = s.teams.filter((x) => x !== t);
   report(s, u, `予定どおり${teamName(t)}と会い、合流した(${u.members.length}人)`);
 }
@@ -1356,7 +1528,8 @@ function sheltered(s: RunState, t: Team): boolean {
 function body(s: RunState, t: Team, walked: boolean): void {
   const h = TICK / 60;
   const windy = windAt(s, t.at) >= RULES.windTire ? RULES.windTireRate : 1;
-  const sleeping = !walked && isDark(s);
+  // 夜に止まっている隊と、睡眠不足で昼まで眠っている隊は眠る(S138)
+  const sleeping = !walked && (isDark(s) || s.min < t.sleepUntil);
   const bed = sleeping && sheltered(s, t) ? 1 : RULES.bivouacRest;
   for (const m of teamMembers(s, t)) {
     if (walked) {
@@ -1374,6 +1547,7 @@ function body(s: RunState, t: Team, walked: boolean): void {
     m.stamina = Math.max(0, Math.min(100, m.stamina));
     m.life = Math.max(0, Math.min(100, m.life));
   }
+  health(s, t, walked, sleeping, bed);
   // 士気が尽きた隊員がいると、命令をやめて帰還先へ引き上げる(ユーザーの記憶「隊員が怒って撤退に追い込まれる」。形は仮)
   if (walked && t.order && !isReturn(t.order) && teamMembers(s, t).some((m) => m.morale <= 0)) {
     const who = teamMembers(s, t).find((m) => m.morale <= 0)!;
@@ -1383,6 +1557,90 @@ function body(s: RunState, t: Team, walked: boolean): void {
     const r = orderHome(s, t.id);
     if (!r.ok) log(s, `${teamName(t)}: 引き上げられない(${r.why})`);
   }
+}
+
+const roll = (s: RunState): number => {
+  const rng = new Rng(s.rngState);
+  const r = rng.next();
+  s.rngState = rng.state;
+  return r;
+};
+
+/**
+ * 高度順応・高度障害・睡眠・酸素(S110〜S113・S126・S131〜S138・S231。量は仮)。
+ * - 眠っている間に、順応高度が登った高さまで少しずつ上がる。酸素を吸っている間は上がらない(S136)。上がって
+ *   キャンプの高さに届くと、隊員ごとに無線で知らせてくる(手本は夜中に「C1までの高度順化が完了しました」)
+ * - 順応高度より高い所にいると、高いほど高度障害が出やすく、続けると進む(S131・S132)。酸素で抑えられる(S112)
+ * - 順応高度より低い所で休んでいると少しずつ治り、BC では早い(S126)。治ると知らせてくる(S231)
+ * - 睡眠は起きていると減り、眠ると増える。高度障害があると眠れない(S138「高度障害に伴って起きる」)
+ */
+function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: number): void {
+  const h = TICK / 60;
+  const alt = altOf(s, t);
+  const ms = teamMembers(s, t);
+  const breathing = t.oxyLeft > 0;
+  if (breathing) {
+    t.oxyLeft = Math.max(0, t.oxyLeft - ms.length * TICK);
+    if (t.oxyLeft <= 0) {
+      if (t.goods.oxy > 0) s.asks.push({ kind: 'oxy', team: t.id, text: `使用中の酸素がなくなった。予備のボンベが${t.goods.oxy}本ある` });
+      else s.asks.push({ kind: 'report', team: t.id, text: '酸素がなくなった' });
+      log(s, `${teamName(t)}: 酸素が切れた`);
+    }
+  }
+  const wasSick = ms.filter((m) => m.ams > 0).length;
+  const wasBad = ms.filter((m) => m.ams >= 2).length;
+  for (const m of ms) {
+    m.high = Math.max(m.high, alt);
+    // 睡眠
+    if (sleeping) m.sleep += RULES.sleepGain * bed * (m.ams >= 2 ? 0 : m.ams === 1 ? 0.5 : 1) * h;
+    else m.sleep -= RULES.sleepLoss * h;
+    m.sleep = Math.max(0, Math.min(99, m.sleep));
+    // 順応
+    if (sleeping && !breathing && m.acc < m.high) {
+      const before = m.acc;
+      m.acc = Math.min(m.high, m.acc + RULES.accRate * h);
+      const done = s.camps
+        .filter((c) => c !== s.bc && !m.accDone.includes(c))
+        .filter((c) => pointOf(s.mountain, c).alt > before && pointOf(s.mountain, c).alt <= m.acc)
+        .sort((a, b) => pointOf(s.mountain, b).alt - pointOf(s.mountain, a).alt);
+      if (done.length) {
+        m.accDone.push(...done);
+        s.asks.push({ kind: 'report', team: t.id, member: m.id, text: `${m.name}: ${ptName(s, done[0]!)}の高さまで体が慣れた` });
+        log(s, `${m.name}: ${ptName(s, done[0]!)}までの順応が済んだ`);
+      }
+    }
+    // 高度障害
+    const over = alt - m.acc;
+    if (over > 0) {
+      m.amsRest = 0;
+      if (m.ams < 3 && roll(s) < RULES.amsRate * (over / 1000) * (breathing ? RULES.amsOxy : 1) * h) amsWorse(s, t, m);
+    } else if (m.ams > 0 && !walked) {
+      m.amsRest += h;
+      if (m.amsRest >= (t.at === s.bc && !t.on ? RULES.amsHealBC : RULES.amsHeal)) {
+        m.ams--;
+        m.amsRest = 0;
+      }
+    }
+  }
+  const nowSick = ms.filter((m) => m.ams > 0).length;
+  const nowBad = ms.filter((m) => m.ams >= 2).length;
+  if (wasSick && !nowSick) report(s, t, '障害の出ていた者は、みな回復した');
+  else if (nowBad < wasBad && nowSick === wasSick) report(s, t, '障害のひどかった者が、だいぶよくなった');
+}
+
+/** 高度障害が1段階進む(S132〜S134・S232)。軽度は3択で聞く。中度・重度は命令をやめて、下ろし方を聞く */
+function amsWorse(s: RunState, t: Team, m: RMember): void {
+  m.ams++;
+  if (m.ams === 1) {
+    s.asks.push({ kind: 'ams', team: t.id, member: m.id, text: `${m.name}が軽い高度障害になった(頭が痛い)` });
+    log(s, `${m.name}: 高度障害(軽度)`);
+    return;
+  }
+  t.order = null;
+  t.path = [];
+  const text = m.ams === 2 ? `${m.name}の高度障害が重くなった。吐き気がひどく、上へは登れない` : `${m.name}が意識を失った(重い高度障害)。運んで下ろさないといけない`;
+  s.asks.push({ kind: 'hurt', team: t.id, member: m.id, text });
+  log(s, `${m.name}: 高度障害(${m.ams === 2 ? '中度' : '重度'})`);
 }
 
 /** 隊員に1食ずつ食べさせる(足りなければ食べられる人だけ)。食べた人数を返す */
@@ -1476,6 +1734,12 @@ export function tick(s: RunState): boolean {
     for (const t of s.teams) {
       t.force = false;
       t.bivouac = false;
+      // よく眠れなかった隊は、昼まで眠ったまま動けない(S138)
+      const tired = teamMembers(s, t).find((m) => m.sleep < RULES.sleepLow);
+      if (tired) {
+        t.sleepUntil = s.min - WAKE + RULES.sleepUntil;
+        log(s, `${teamName(t)}: ${tired.name}たちがよく眠れず、昼まで起きられない`);
+      }
     }
     s.asks.push({ kind: 'morning', text: MORNING_TEXT[weatherNow(s).kind] });
     log(s, `${d}日目の朝`);
@@ -1494,7 +1758,7 @@ export function tick(s: RunState): boolean {
   }
   // 強風で行動が困難(S109・S226): 動いている隊が windSlow 以上の風に当たると、その日に一度だけ言ってくる
   for (const t of s.teams) {
-    if (t.order && !isReturn(t.order) && moving(t) && t.windDay !== d && windAt(s, t.at) >= RULES.windSlow) {
+    if (t.order && !isReturn(t.order) && moving(t, s.min) && t.windDay !== d && windAt(s, t.at) >= RULES.windSlow) {
       t.windDay = d;
       s.asks.push({ kind: 'wind', team: t.id, text: `風が強くて(${windAt(s, t.at)}m/s)、これ以上動くのは難しい` });
       log(s, `${teamName(t)}: 「風が強くて動くのが難しい」`);
@@ -1511,7 +1775,7 @@ export function tick(s: RunState): boolean {
     }
   }
   for (const t of s.teams) {
-    const go = moving(t);
+    const go = moving(t, s.min);
     if (go) {
       const o = t.order!;
       // 工作中は道の途中(t.on)にいても歩きではなく工作で進む

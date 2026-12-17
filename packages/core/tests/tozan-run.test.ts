@@ -47,6 +47,7 @@ function setup(month = 6, seed = 1): RunState {
   const s = startRun(p, seed);
   // 天気の影響を外す(天気は tozan-weather.test.ts で確かめる)
   s.weather = [];
+  for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
   s.windDay = [];
   return s;
 }

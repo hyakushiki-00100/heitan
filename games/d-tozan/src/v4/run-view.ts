@@ -52,6 +52,10 @@ import {
   tempAt,
   weatherNow,
   withdraw,
+  isDown,
+  oxyBottles,
+  stopOxygen,
+  useOxygen,
 } from '../../../../packages/core/src/tozan/run';
 
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -113,6 +117,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `${pname(t.on.from)} → ${pname(t.on.to)} の途中`;
   }
   function doing(t: Team): string {
+    if (s.min < t.sleepUntil) return `睡眠不足で${Math.floor((t.sleepUntil % 1440) / 60)}時まで眠っている`;
     if (t.eating) return '食事中';
     if (t.bivouac) return 'ビバーク';
     const o = t.order;
@@ -197,7 +202,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         return `<div class="mem"><b>${star}${esc(mb.name)}</b>
           <span class="bars"><span class="bar" title="体力 ${Math.round(mb.life)}"><i style="width:${mb.life}%" class="${mb.life < 30 ? 'low' : ''}"></i></span>
           <span class="bar st" title="持久力 ${Math.round(mb.stamina)}"><i style="width:${mb.stamina}%" class="${mb.stamina < 20 ? 'low' : ''}"></i></span></span>
-          <span class="k">満腹度 <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> 士気 <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b>・${STATS.map((k) => `${STAT_NAME[k]}${mb.stats[k]}`).join(' ')}</span><span class="fb">${btn}</span></div>`;
+          ${mb.ams ? `<span class="ill ill${mb.ams}">${isDown(mb) ? '意識なし・' : ''}高度障害 ${['', '軽度', '中度', '重度'][mb.ams]}</span>` : ''}
+          <span class="k">満腹度 <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> 士気 <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b> 睡眠 <b class="${mb.sleep < RULES.sleepLow ? 'warn' : ''}">${Math.round(mb.sleep)}</b> 順応 <b>${Math.round(mb.acc)}</b>m・${STATS.map((k) => `${STAT_NAME[k]}${mb.stats[k]}`).join(' ')}</span><span class="fb">${btn}</span></div>`;
       })
       .join('');
     const here = s.stock[t.at];
@@ -240,7 +246,18 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       <h3>編成 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>
       ${busy ? '' : `<div class="tabs"><button type="button" data-form="member" class="${form === 'member' ? 'on' : 'quiet'}">隊員の移動</button><button type="button" data-form="goods" class="${form === 'goods' ? 'on' : 'quiet'}">物資の移動</button></div>`}
       <h3>隊員</h3>${bars}
-      <h3>物資</h3>${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
+      <h3>物資</h3>${oxyRow(t)}${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
+  }
+
+  /** 酸素(S112・S113): 使用中の本数と、あと何時間吸えるか。本数は編成の画面(物資の移動)で変える */
+  function oxyRow(t: Team): string {
+    const n = oxyBottles(t);
+    const hrs = t.oxyLeft / t.members.length / 60;
+    const btn = canForm(t) && form === 'goods'
+      ? `<button type="button" class="small" data-oxy="1" ${t.goods.oxy ? '' : 'disabled'}>1本使う</button><button type="button" class="small" data-oxy="0" ${n ? '' : 'disabled'}>使用中止</button>`
+      : '';
+    if (!n && !t.goods.oxy) return '';
+    return `<p class="k">酸素 使用中 <b>${n}</b>本${n ? `(あと約${hrs.toFixed(1)}時間)` : ''}・予備 ${t.goods.oxy}本 ${btn}</p>`;
   }
 
   /** 地図で地点を選んでいる間の説明と、数・運ぶ物の入力 */
@@ -396,12 +413,13 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy]');
     if (!el) return;
     const d = el.dataset;
     const t = team(s, sel)!;
     msg = '';
-    if (d.wd) {
+    if (d.oxy !== undefined) act(d.oxy === '1' ? useOxygen(s, t.id, 1) : stopOxygen(s, t.id));
+    else if (d.wd) {
       stop();
       confirmWithdraw = true;
     } else if (d.wdno) confirmWithdraw = false;

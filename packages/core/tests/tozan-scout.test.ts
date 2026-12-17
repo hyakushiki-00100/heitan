@@ -40,6 +40,7 @@ function setup(seed = 1): RunState {
   const s = startRun(p, seed);
   s.windDay = Array(60).fill(0); // 天気の影響を外す(S51 の天気は別に確かめる)
   s.weather = [];
+  for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
   answer(s, 0, 'go');
   return s;
 }

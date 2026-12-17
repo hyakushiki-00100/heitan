@@ -42,6 +42,7 @@ function setup(month = 6, seed = 1): RunState {
 function setWeather(s: RunState, kinds: WeatherKind[], wind = 0, pressure: number[] = []) {
   s.weather = kinds.map((kind, i): Weather => ({ kind, wind, pressure: pressure[i] ?? 0.5, cloud: kind === '曇り' ? 1 : 0 }));
   s.windDay = s.weather.map((w) => w.wind);
+  for (const x of s.members) x.acc = 99999; // 高度障害の影響を外す(tozan-altitude.test.ts で確かめる)
 }
 function crew(s: RunState, n = 3): Team {
   const t1 = s.teams[0]!;
