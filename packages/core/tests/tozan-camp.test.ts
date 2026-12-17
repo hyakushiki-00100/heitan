@@ -14,6 +14,7 @@ import {
   answer,
   answersFor,
   beds,
+  cannotClose,
   levelMax,
   member,
   moveGoods,
@@ -200,8 +201,9 @@ describe('キャンプ', () => {
     finish(s, t);
     expect(s.camps).not.toContain('JS2');
     expect(moveGoods(s, t.id, 'here', 'tent', -1).ok).toBe(false); // ただの地点には置けない
-    // C2 がなくなったので C1 を撤去できる。BC は最後
-    expect(orderTent(s, t.id, 'BCS', s.tents.BCS!, false).ok).toBe(false);
+    // BC には遠い方からの決まりはない(キャンプが残っていても撤去・撤収できる。残したものはゴミ。U 2026-12-17)
+    expect(cannotClose(s, 'BCS')).toBeNull();
+    // C2 がなくなったので C1 を撤去できる
     expect(orderTent(s, t.id, 'JS1', 1, false).ok).toBe(true);
     finish(s, t);
     expect(s.camps).toEqual(['BCS']);

@@ -773,14 +773,16 @@ function report(s: RunState, t: Team, text: string): void {
 }
 /**
  * 最後のテントを撤去してよいか(U 2026-12-17)。撤去は BC から遠いキャンプから順に: この先(BC から見てここを通った先)に
- * キャンプが残っていると撤去できない。BC は、ほかのキャンプが残っている間は最後の1張を撤去できない(仮)。
+ * キャンプが残っていると撤去できない。BC にはこの決まりはない(U 2026-12-17: キャンプや工作物が残っていても、
+ * 全隊が BC にいれば撤収できる。残したテント・物資・工作物は残置したゴミになる。撤収は 1f)。
  * テントのない地点には物資を置けないので、物資が置いてあると撤去できない(仮。先に運び出す)
  */
 export function cannotClose(s: RunState, at: string): string | null {
-  const beyond = s.camps.filter((c) => c !== at && c !== s.bc && (at === s.bc || (knownPath(s, s.bc, c) ?? []).includes(at)));
+  if (at === s.bc) return null;
+  const beyond = s.camps.filter((c) => c !== at && c !== s.bc && (knownPath(s, s.bc, c) ?? []).includes(at));
   if (beyond.length) return `先に、この先のキャンプ(${beyond.map((c) => ptName(s, c)).join('・')})を撤去する(撤去は BC から遠い方から)`;
   const st = s.stock[at];
-  if (at !== s.bc && st && STOCK_KEYS.some((k) => st[k] > 0)) return '物資が置いてある。テントのない地点には物資を置けないので、先に運び出す';
+  if (st && STOCK_KEYS.some((k) => st[k] > 0)) return '物資が置いてある。テントのない地点には物資を置けないので、先に運び出す';
   return null;
 }
 /** テントを全部撤去したキャンプ: ただの地点に戻る(U 2026-12-17)。ここを帰還先にしていた隊は BC へ(仮) */
