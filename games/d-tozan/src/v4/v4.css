@@ -88,3 +88,8 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .pt { display: grid; gap: 4px; padding: 8px 10px; margin-bottom: 10px; border: 2px solid var(--red); border-radius: 8px; background: var(--panel); }
 .gauge { display: grid; grid-template-columns: 7em 1fr 3em; align-items: center; gap: 6px; font-size: 13px; }
 .gauge .bar { height: 9px; }
+
+/* 1e: 数を決める命令 */
+.pick { padding: 6px 8px; border: 1px dashed var(--line); border-radius: 6px; margin: 6px 0; }
+.pick input { width: 4.5em; }
+.pick label { white-space: nowrap; margin-right: 8px; }

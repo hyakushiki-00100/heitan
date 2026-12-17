@@ -3,7 +3,7 @@
 // 番号は docs/d-checklist.md。仮の値には「仮」と書く。
 import { Rng } from '../rng';
 import { type TLink, type TMountain, type Terrain, TERRAIN, isStop, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf, roadsFrom } from './map';
-import { ITEM, ITEMS, type Goods, type Member, type Plan, type Stat, MEALS_PER_PACK, noGoods, startProblems } from './plan';
+import { ITEM, ITEMS, type Goods, type Item, type Member, type Plan, type Stat, MEALS_PER_PACK, TENT_PEOPLE, noGoods, startProblems } from './plan';
 
 // ---------------- 時刻(S22・S23・S24・S26・S28) ----------------
 /** 1刻み(分) */
@@ -73,6 +73,38 @@ export const RULES = {
   workedBonus: 0.3,
   /** 壁を登る速さに登壁が効く: 地形の倍率 ×(base + 登壁 ÷ 100)(S39。仮) */
   wallSpeedBase: 0.5,
+  // ---- 1e: キャンプ(S75〜S83。時間は仮) ----
+  /** キャンプ設営にかかる時間(分)。手本は「半日ほど」(S76) */
+  campMin: 360,
+  /** テント1張の増設・撤去にかかる時間(分。仮) */
+  tentMin: 30,
+  /** 整地セット1個の整地にかかる時間(分。仮) */
+  levelMin: 60,
+  /** 整地セット1個で増えるテントの数の出方(この中から1つ。やってみないと分からない S82。仮) */
+  levelGain: [0, 1, 1, 2],
+  /** テントに入れずに眠ったとき(ビバーク)の持久力の戻り方の倍率(仮) */
+  bivouacRest: 0.5,
+  // ---- 1e: 食事・満腹度・士気(S85〜S95・S159。量は仮) ----
+  /** 満腹度の上限(手本 0〜99) */
+  fullMax: 99,
+  /** 満腹度の減り(1時間)。休んでいるとき: 99→0 が4日と3時間(手本の検証) */
+  fullRest: 1,
+  /** 動いているとき(仮) */
+  fullAct: 1.5,
+  /** 1食で増える満腹度(仮) */
+  fullMeal: 20,
+  /** これを下回ると「腹が減った」(仮) */
+  hungry: 15,
+  /** これを下回ると体力が減る(手本「10台?」) */
+  starve: 10,
+  lifeStarve: -1,
+  lifeEmpty: -3,
+  /** 空腹のまま動かすと減る士気(1時間。仮) */
+  moraleHungry: -4,
+  /** 食べると戻る士気(1食。仮) */
+  moraleMeal: 10,
+  /** 「腹が減った」を我慢させたあと、また言うまでの時間(分。仮) */
+  hungryAgain: 180,
 };
 
 /** 壁を進むのに要る隊の登壁(いちばん高い1人。S49)。足りないと「どうしても進めません」。境目は仮(氷雪壁は岩壁より登りやすい) */
@@ -93,6 +125,12 @@ export interface RMember extends Member {
   /** 体力・持久力 0〜100(S12・S152) */
   life: number;
   stamina: number;
+  /** 満腹度 0〜99(空腹。手本の値の幅) */
+  full: number;
+  /** 士気 0〜100(S159。仮) */
+  morale: number;
+  /** この食事でもう食べたか(食事のたびに付け直す) */
+  ate?: boolean;
   team: string;
 }
 /**
@@ -102,7 +140,13 @@ export interface RMember extends Member {
 export type Order =
   | { kind: 'move'; to: string; label: '移動' | '帰還' | 'BC帰還' }
   | { kind: 'scout'; to: string; label: '探査'; left: number | null }
-  | { kind: 'work'; to: string; label: '工作'; working: boolean };
+  | { kind: 'work'; to: string; label: '工作'; working: boolean }
+  /** キャンプの命令(S19・S75〜S83)。行き先に着いてから left 分かけて行う。n はテント・整地セットの数 */
+  | { kind: 'camp'; to: string; label: 'キャンプ設営'; left: number | null }
+  | { kind: 'tent'; to: string; label: 'テント増設' | 'テント撤去'; n: number; left: number | null }
+  | { kind: 'level'; to: string; label: '整地工作'; n: number; left: number | null }
+  /** 運搬(S88): from で item を n 個積んで to へ。着いたら止まる。置く数は着いてから編成で */
+  | { kind: 'carry'; to: string; label: '運搬'; from: string; dest: string; item: Item; n: number; loaded: boolean };
 /** 帰る命令(引き上げの要望の対象にならない) */
 const isReturn = (o: Order | null): boolean => !!o && (o.label === '帰還' || o.label === 'BC帰還');
 /** 探査で見つけた道(S33・S50)。確定した道だけ工作でき、頂上まで確定するとアタックできる(S52) */
@@ -140,8 +184,10 @@ export interface Team {
   overdueDay: number;
   /** 食事の残り時間(分) */
   eating: number;
+  /** 「腹が減った」を最後に言った時刻(分) */
+  hungryAt: number;
 }
-export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report';
+export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry';
 export interface Ask {
   kind: AskKind;
   team?: string;
@@ -174,6 +220,10 @@ export interface RunState {
   stock: Record<string, Stock>;
   /** キャンプ(テントを張った地点)。BC は最初からキャンプ。テントの数は 1e で */
   camps: string[];
+  /** 地点ごとの張ってあるテントの数(S77)。BC はいくらでも泊まれる */
+  tents: Record<string, number>;
+  /** 整地で増えたテントの上限(S78・S82) */
+  leveled: Record<string, number>;
   /** 日ごとの風の基準(m/s。添字0=1日目)。天気(1f)で作る。1c では0 */
   windDay: number[];
   /** 返事を待っている連絡。あると時刻は止まる */
@@ -220,7 +270,7 @@ export function startRun(plan: Plan, seed: number): RunState {
   const bc = plan.bc!;
   const members: RMember[] = plan.roster
     .filter((m) => plan.party.includes(m.id))
-    .map((m) => ({ ...m, stats: { ...m.stats }, life: 100, stamina: 100, team: 't1' }));
+    .map((m) => ({ ...m, stats: { ...m.stats }, life: 100, stamina: 100, full: RULES.fullMax, morale: 100, team: 't1' }));
   const leader = members.reduce((a, b) => (b.stats.lead > a.stats.lead ? b : a)).id;
   const t: Team = {
     id: 't1',
@@ -238,6 +288,7 @@ export function startRun(plan: Plan, seed: number): RunState {
     pushedDay: 0,
     overdueDay: 0,
     eating: 0,
+    hungryAt: -Infinity,
   };
   const s: RunState = {
     mountain: plan.mountain,
@@ -255,6 +306,8 @@ export function startRun(plan: Plan, seed: number): RunState {
     kitsUsed: {},
     stock: { [bc]: { ...plan.buy, meal: 0 } },
     camps: [bc],
+    tents: {},
+    leveled: {},
     windDay: [],
     asks: [{ kind: 'morning' }],
     log: [],
@@ -315,7 +368,7 @@ export function newTeam(s: RunState, from: string, ids: string[]): R & { team?: 
   const leader = ids.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
   const cap = leadCap(member(s, leader).stats.lead);
   if (ids.length > cap) return NO(`統率が足りない(${member(s, leader).name}が率いられるのは${cap}人まで)`);
-  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0 };
+  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, hungryAt: -Infinity };
   s.nextTeam++;
   src.members = src.members.filter((id) => !ids.includes(id));
   if (!src.members.includes(src.leader)) src.leader = src.members.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
@@ -466,7 +519,7 @@ function give(s: RunState, t: Team, o: Order): R {
 function start(s: RunState, t: Team, o: Order): void {
   t.order = o;
   t.bivouac = false;
-  log(s, `${teamName(t)}: ${o.label}(${pointOf(s.mountain, o.to).name ?? `${pointOf(s.mountain, o.to).alt}m 地点`}${o.kind === 'move' ? 'へ' : 'から'})`);
+  log(s, `${teamName(t)}: ${o.label}(${pointOf(s.mountain, o.to).name ?? `${pointOf(s.mountain, o.to).alt}m 地点`}${o.kind === 'move' ? 'へ' : o.kind === 'scout' || o.kind === 'work' ? 'から' : o.kind === 'carry' ? 'で積む' : 'で'})`);
 }
 
 /** 移動の命令(S19 移動・帰還・BC帰還) */
@@ -563,8 +616,151 @@ export function setHome(s: RunState, teamId: string, point: string): R {
   return OK;
 }
 
+// ---------------- キャンプ(S75〜S83) ----------------
+/** 張れるテントの数の上限: 地点の最初の広さ + 整地で増えた分(S77・S81・S82) */
+export const tentCap = (s: RunState, point: string): number => (point === s.bc ? Infinity : pointOf(s.mountain, point).tent + (s.leveled[point] ?? 0));
+/** 整地で増やせる上限。地図に lvl がなければ、最初の広さと同じだけ(仮)。BC と、最初の広さ0で lvl のない地点は整地できない */
+export function levelMax(s: RunState, point: string): number {
+  const p = pointOf(s.mountain, point);
+  if (point === s.bc) return 0;
+  return p.lvl ?? p.tent;
+}
+/** 泊まれる人数(1張3人。S75)。BC はいくらでも */
+export const beds = (s: RunState, point: string): number => (point === s.bc ? Infinity : (s.tents[point] ?? 0) * TENT_PEOPLE);
+const ptName = (s: RunState, id: string) => pointOf(s.mountain, id).name ?? `${pointOf(s.mountain, id).alt}m 地点`;
+
+/** キャンプ設営(S76・S80): テントを1張持って行き、半日かけてキャンプを作る。工作していない地点にも作れる */
+export function orderCamp(s: RunState, teamId: string, at: string): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  if (s.camps.includes(at)) return NO('もうキャンプがある(テント増設を使う)');
+  if (tentCap(s, at) < 1) return NO(levelMax(s, at) > 0 ? 'このままではテントを張れない。先に整地工作が要る' : 'ここにはテントを張れない');
+  if (t.goods.tent < 1) return NO('テントを持っていない');
+  return give(s, t, { kind: 'camp', to: at, label: 'キャンプ設営', left: null });
+}
+/** テント増設・撤去(S19・S83)。n 張 */
+export function orderTent(s: RunState, teamId: string, at: string, n: number, add: boolean): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
+  if (add) {
+    if (!s.camps.includes(at) || at === s.bc) return NO('キャンプのある地点だけ(先にキャンプ設営)');
+    if (t.goods.tent < n) return NO('持っているテントが足りない');
+    if ((s.tents[at] ?? 0) + n > tentCap(s, at)) return NO(`張れるのはあと ${tentCap(s, at) - (s.tents[at] ?? 0)} 張(整地で増やせる)`);
+  } else if ((s.tents[at] ?? 0) < n) return NO('張ってあるテントが足りない');
+  return give(s, t, { kind: 'tent', to: at, label: add ? 'テント増設' : 'テント撤去', n, left: null });
+}
+/** 整地工作(S78・S82): 整地セットを何個使うかを決める。何張増えるかはやってみないと分からない */
+export function orderLevel(s: RunState, teamId: string, at: string, n: number): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
+  if (levelMax(s, at) <= 0) return NO('ここは整地できない');
+  if ((s.leveled[at] ?? 0) >= levelMax(s, at)) return NO('これ以上の整地は不可能');
+  if (t.goods.level < n) return NO('持っている整地セットが足りない');
+  return give(s, t, { kind: 'level', to: at, label: '整地工作', n, left: null });
+}
+/** 運搬(S88・S89): どこから・どこへ・何をいくつ。携帯食料は運べない(食料パックだけ) */
+export function orderCarry(s: RunState, teamId: string, from: string, to: string, item: Item, n: number): R {
+  const t = team(s, teamId);
+  if (!t) return NO('隊がない');
+  if (!(item in ITEM)) return NO('携帯食料は運搬では運べない(食料パックだけ)');
+  if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
+  if (from === to) return NO('積む地点と行き先が同じ');
+  if ((s.stock[from]?.[item] ?? 0) < 1) return NO(`${ptName(s, from)}に${ITEM[item].name}がない`);
+  if (!knownPath(s, from, to)) return NO('分かっている道では行けない');
+  return give(s, t, { kind: 'carry', to: from, label: '運搬', from, dest: to, item, n, loaded: false });
+}
+
+/** キャンプの作業が終わった(left が 0 になった) */
+function jobDone(s: RunState, t: Team): void {
+  const o = t.order!;
+  const at = t.at;
+  if (o.kind === 'camp') {
+    if (t.goods.tent < 1 || tentCap(s, at) < 1 || s.camps.includes(at)) {
+      t.order = null;
+      report(s, t, 'キャンプを作れなかった');
+      return;
+    }
+    t.goods.tent--;
+    s.tents[at] = 1;
+    s.camps.push(at);
+    s.stock[at] ??= noStock();
+    log(s, `${teamName(t)}: ${ptName(s, at)}にキャンプを作った(テント1張)`);
+  } else if (o.kind === 'tent') {
+    if (o.label === 'テント増設') {
+      if (t.goods.tent < 1 || (s.tents[at] ?? 0) >= tentCap(s, at)) return stopJob(s, t, (s.tents[at] ?? 0) >= tentCap(s, at) ? 'これ以上テントを張る場所がない' : 'テントを使い切った');
+      t.goods.tent--;
+      s.tents[at] = (s.tents[at] ?? 0) + 1;
+    } else {
+      if ((s.tents[at] ?? 0) < 1) return stopJob(s, t, '撤去するテントがない');
+      s.tents[at]!--;
+      t.goods.tent++;
+      if (s.tents[at] === 0 && at !== s.bc) closeCamp(s, at);
+    }
+    o.n--;
+    if (o.n > 0 && (o.label === 'テント増設' || (s.tents[at] ?? 0) > 0)) {
+      o.left = RULES.tentMin;
+      return;
+    }
+    log(s, `${teamName(t)}: ${o.label}を終えた(${ptName(s, at)} テント${s.tents[at] ?? 0}張)`);
+  } else if (o.kind === 'level') {
+    const rng = new Rng(s.rngState);
+    const g = RULES.levelGain[Math.floor(rng.next() * RULES.levelGain.length)]!;
+    s.rngState = rng.state;
+    t.goods.level--;
+    const before = s.leveled[at] ?? 0;
+    s.leveled[at] = Math.min(levelMax(s, at), before + g);
+    o.n--;
+    if (s.leveled[at]! >= levelMax(s, at)) return stopJob(s, t, `これ以上の整地は不可能(テントは ${tentCap(s, at)} 張まで)`);
+    if (o.n > 0 && t.goods.level > 0) {
+      o.left = RULES.levelMin;
+      return;
+    }
+    log(s, `${teamName(t)}: 整地工作を終えた(${ptName(s, at)} テントは ${tentCap(s, at)} 張まで)`);
+  }
+  t.order = null;
+  afterTask(s, t, o);
+}
+function stopJob(s: RunState, t: Team, text: string): void {
+  t.order = null;
+  report(s, t, text);
+}
+function report(s: RunState, t: Team, text: string): void {
+  s.asks.push({ kind: 'report', team: t.id, text });
+  log(s, `${teamName(t)}: 「${text}」`);
+}
+/** テントがなくなったキャンプ: キャンプでなくなる。ここを帰還先にしていた隊は BC へ(仮) */
+function closeCamp(s: RunState, at: string): void {
+  s.camps = s.camps.filter((c) => c !== at);
+  for (const u of s.teams) if (u.home === at) u.home = s.bc;
+  log(s, `${ptName(s, at)}のキャンプがなくなった`);
+}
+/** 運搬で積む地点に着いた: 積めるだけ積んで行き先へ。足りない・重すぎるときは積める分だけ積んで知らせる(推測) */
+function load(s: RunState, t: Team, o: Extract<Order, { kind: 'carry' }>): void {
+  const here = (s.stock[t.at] ??= noStock());
+  const ab = teamAbility(s, t);
+  const room = Math.floor((ab.cap - ab.load) / ITEM[o.item].kg);
+  const n = Math.max(0, Math.min(o.n, here[o.item], room));
+  here[o.item] -= n;
+  t.goods[o.item] += n;
+  o.loaded = true;
+  if (n < o.n) report(s, t, n === 0 ? `${ITEM[o.item].name}を積めなかった` : `${ITEM[o.item].name}は ${n} 個しか積めなかった(${here[o.item] < 1 && n < o.n ? '足りない' : '重すぎる'})`);
+  else log(s, `${teamName(t)}: ${ITEM[o.item].name}を ${n} 個積んだ`);
+  if (n === 0) {
+    t.order = null;
+    return;
+  }
+  o.to = o.dest;
+  const r = routeTo(s, t, o.dest);
+  if (!r.ok) {
+    t.order = null;
+    report(s, t, `行き先へ行けない(${r.why})`);
+  }
+}
+
 // ---------------- 連絡への返事(S23・S25・S26・S34) ----------------
-export type Answer = 'go' | 'allwait' | 'retreat' | 'push' | 'bivouac' | 'force' | 'ahead' | 'again' | 'home' | 'ok';
+export type Answer = 'go' | 'allwait' | 'retreat' | 'push' | 'bivouac' | 'force' | 'ahead' | 'again' | 'home' | 'ok' | 'eatpack' | 'endure';
 export const ANSWER_TEXT: Record<Answer, string> = {
   go: '今日の行動を始める',
   allwait: '全員待機',
@@ -577,12 +773,16 @@ export const ANSWER_TEXT: Record<Answer, string> = {
   again: '他のバリエーションルートは検討できないか?',
   home: '探査を終了し、キャンプに帰還せよ',
   ok: '了解',
+  // 空腹(S91)。「食料パックから食べてくれ」はユーザーの記憶。我慢の文は自作
+  eatpack: '食料パックから食べてくれ',
+  endure: 'すまないが、我慢してくれ',
 };
 export function answersFor(k: AskKind, a?: Ask): Answer[] {
   if (k === 'morning') return ['go', 'allwait'];
   if (k === 'dusk' || k === 'late') return ['retreat', 'push'];
   if (k === 'dark') return ['bivouac', 'force'];
   if (k === 'scout') return a && a.road === null ? ['again', 'home'] : ['ahead', 'again', 'home'];
+  if (k === 'hungry') return a && a.text === '腹が減った' ? ['eatpack', 'endure'] : ['endure'];
   return ['ok'];
 }
 
@@ -619,6 +819,15 @@ export function answer(s: RunState, i: number, a: Answer): R {
       t.bivouac = false;
       log(s, `${teamName(t)}: 夜も強行`);
     } else t.bivouac = true;
+  }
+  if (ask.kind === 'hungry' && t && a === 'eatpack') {
+    // 止まってパックを開けて食べる。開けた残りは携帯食料として隊が持つ(推測)
+    for (const m of teamMembers(s, t)) m.ate = false;
+    const n = feedFromPacks(s, t, t.goods, t.goods);
+    if (n) {
+      t.eating = MEAL_MIN;
+      log(s, `${teamName(t)}: 食料パックを開けて食べた(${n}人)`);
+    }
   }
   if (ask.kind === 'scout' && t) {
     const road = s.roads.find((r) => r.id === ask.road);
@@ -704,7 +913,19 @@ function arrive(s: RunState, t: Team): void {
     t.order = null;
     afterTask(s, t, o);
   } else if (o.kind === 'scout') o.left = RULES.scoutMin;
-  else o.working = true;
+  else if (o.kind === 'work') o.working = true;
+  else if (o.kind === 'camp') o.left = RULES.campMin;
+  else if (o.kind === 'tent') o.left = RULES.tentMin;
+  else if (o.kind === 'level') o.left = RULES.levelMin;
+  else if (o.kind === 'carry') {
+    if (!o.loaded) load(s, t, o);
+    else {
+      // 行き先で止まって次の指示を待つ(S88)。置く数は編成で
+      log(s, `${teamName(t)}: 運搬で${ptName(s, t.at)}に着いた(${ITEM[o.item].name} ${t.goods[o.item]}個)`);
+      t.order = null;
+      afterTask(s, t, o);
+    }
+  }
 }
 
 /** 1回の探査で道が見つかる見込み(S51: 探査の能力が低い・天気が悪いと見つかりにくい。式は仮) */
@@ -822,45 +1043,121 @@ function work(s: RunState, t: Team): void {
   }
 }
 
-/** 体力と持久力(S12・S152。量は仮) */
+/** 夜にテントに入れるか(S75: 1張3人。同じ地点の隊で分け合う。BC はいくらでも) */
+function sheltered(s: RunState, t: Team): boolean {
+  if (t.on) return false;
+  let room = beds(s, t.at);
+  for (const u of s.teams) {
+    if (u.on || u.at !== t.at) continue;
+    if (u === t) return room >= t.members.length;
+    room -= u.members.length;
+  }
+  return false;
+}
+
+/** 体力と持久力・満腹度・士気(S12・S152・S159。量は仮) */
 function body(s: RunState, t: Team, walked: boolean): void {
   const h = TICK / 60;
   const windy = windAt(s, t.at) >= RULES.windTire ? RULES.windTireRate : 1;
   const sleeping = !walked && isDark(s);
+  const bed = sleeping && sheltered(s, t) ? 1 : RULES.bivouacRest;
   for (const m of teamMembers(s, t)) {
     if (walked) {
       m.stamina += RULES.staminaWalk * windy * h;
       if (m.stamina <= 0) m.life += RULES.lifeExhausted * h;
     } else {
-      m.stamina += (sleeping ? RULES.staminaSleep : RULES.staminaRest) * h;
-      if (m.stamina >= 50) m.life += RULES.lifeRest * h;
+      m.stamina += (sleeping ? RULES.staminaSleep * bed : RULES.staminaRest) * h;
+      if (m.stamina >= 50 && m.full >= RULES.starve) m.life += RULES.lifeRest * h;
     }
+    m.full = Math.max(0, m.full - (walked ? RULES.fullAct : RULES.fullRest) * h);
+    if (m.full <= 0) m.life += RULES.lifeEmpty * h;
+    else if (m.full < RULES.starve) m.life += RULES.lifeStarve * h;
+    // 空腹のまま動かすと、やる気がなくなっていく(S159)
+    if (walked && m.full < RULES.hungry) m.morale = Math.max(0, m.morale + RULES.moraleHungry * h);
     m.stamina = Math.max(0, Math.min(100, m.stamina));
     m.life = Math.max(0, Math.min(100, m.life));
   }
+  // 士気が尽きた隊員がいると、命令をやめて帰還先へ引き上げる(ユーザーの記憶「隊員が怒って撤退に追い込まれる」。形は仮)
+  if (walked && t.order && !isReturn(t.order) && teamMembers(s, t).some((m) => m.morale <= 0)) {
+    const who = teamMembers(s, t).find((m) => m.morale <= 0)!;
+    t.order = null;
+    t.path = [];
+    report(s, t, `${who.name}「腹が減ってもう動けない。引き上げる」`);
+    const r = orderHome(s, t.id);
+    if (!r.ok) log(s, `${teamName(t)}: 引き上げられない(${r.why})`);
+  }
 }
 
-/** 食事(S24): 携帯食料を持っていればその場で食べる。地点で止まっていれば置いてある携帯食料、なければパックを開けて食べる */
-function meal(s: RunState, t: Team): void {
-  const n = t.members.length;
-  let ate = Math.min(n, t.goods.meal);
-  t.goods.meal -= ate;
-  if (ate < n && !t.on && !t.order) {
-    const here = s.stock[t.at];
-    if (here) {
-      const m1 = Math.min(n - ate, here.meal);
-      here.meal -= m1;
-      ate += m1;
-      while (ate < n && here.pack > 0) {
-        here.pack--;
-        here.meal += MEALS_PER_PACK;
-        const m2 = Math.min(n - ate, here.meal);
-        here.meal -= m2;
-        ate += m2;
-      }
-    }
+/** 隊員に1食ずつ食べさせる(足りなければ食べられる人だけ)。食べた人数を返す */
+function feed(s: RunState, t: Team, from: Stock, max: number): number {
+  const hungry = teamMembers(s, t).filter((m) => !m.ate).sort((a, b) => a.full - b.full);
+  let n = 0;
+  for (const m of hungry.slice(0, max)) {
+    if (from.meal < 1) break;
+    from.meal--;
+    m.full = Math.min(RULES.fullMax, m.full + RULES.fullMeal);
+    m.morale = Math.min(100, m.morale + RULES.moraleMeal);
+    m.ate = true;
+    n++;
   }
-  if (ate > 0) t.eating = MEAL_MIN;
+  return n;
+}
+/** パックを開けて、足りない分を食べる。開けた残りは携帯食料として残る(S85・S95) */
+function feedFromPacks(s: RunState, t: Team, from: Stock, rest: Stock): number {
+  let n = 0;
+  while (teamMembers(s, t).some((m) => !m.ate) && from.pack > 0) {
+    from.pack--;
+    rest.meal += MEALS_PER_PACK;
+    n += feed(s, t, rest, t.members.length);
+  }
+  return n;
+}
+/** 待機中にいる地点の物資から食べられるか(キャンプなどに食料が置いてある) */
+const waitingAt = (s: RunState, t: Team): Stock | null => (!t.on && !t.order && s.stock[t.at] && (s.stock[t.at]!.meal > 0 || s.stock[t.at]!.pack > 0) ? s.stock[t.at]! : null);
+
+/**
+ * 食事(S24・S90〜S93)。食事の時間に:
+ * - 置いてある食料のある地点で待機中の隊は、置いてある携帯食料を先に食べ、足りなければパックを開けて食べる(S91・S93。開けた残りはその地点に)
+ * - それ以外は、携帯食料を1つでも持っていればその場で食べ始める(1時間止まる。S90)
+ * - 携帯食料を持たない隊は、食べずに動き続ける(S92)
+ */
+function meal(s: RunState, t: Team): void {
+  for (const m of teamMembers(s, t)) m.ate = false;
+  let ate = 0;
+  const here = waitingAt(s, t);
+  if (here) {
+    ate += feed(s, t, here, t.members.length);
+    ate += feedFromPacks(s, t, here, here);
+  }
+  if (teamMembers(s, t).some((m) => !m.ate) && t.goods.meal > 0) ate += feed(s, t, t.goods, t.members.length);
+  if (ate > 0) {
+    t.eating = MEAL_MIN;
+    log(s, `${teamName(t)}: 食事(${ate}人)`);
+  }
+}
+
+/**
+ * 空腹(S91): 満腹度が下がった隊。キャンプなどで待機中ならそこの食料から勝手に食べる。
+ * 外の隊で携帯食料がなければ「腹が減った」と言ってくる(きっかけは仮)。食料パックを持っていれば「食料パックから食べてくれ」と答えられる
+ */
+function hungerCheck(s: RunState, t: Team): void {
+  if (t.eating || s.asks.some((a) => a.team === t.id)) return;
+  const low = teamMembers(s, t).some((m) => m.full < RULES.hungry);
+  if (!low) return;
+  for (const m of teamMembers(s, t)) m.ate = m.full >= RULES.hungry;
+  const here = waitingAt(s, t);
+  let ate = 0;
+  if (here) ate = feed(s, t, here, t.members.length) + feedFromPacks(s, t, here, here);
+  if (!ate && t.goods.meal > 0) ate = feed(s, t, t.goods, t.members.length);
+  if (ate) {
+    t.eating = MEAL_MIN;
+    log(s, `${teamName(t)}: 腹が減ったので食べた(${ate}人)`);
+    return;
+  }
+  if (s.min - t.hungryAt < RULES.hungryAgain) return;
+  t.hungryAt = s.min;
+  s.asks.push({ kind: 'hungry', team: t.id, text: t.goods.pack > 0 ? '腹が減った' : '腹が減ったが、食べる物がない' });
+  log(s, `${teamName(t)}: 「腹が減った」`);
 }
 
 /** 1刻み(10分)進める。返事待ちの連絡があれば進まない */
@@ -880,6 +1177,8 @@ export function tick(s: RunState): boolean {
   }
   // 食事(S24)
   if (MEALS.includes(now)) for (const t of s.teams) meal(s, t);
+  // 空腹(S91): 1時間ごとに確かめる(仮)
+  if (now % 60 === 0) for (const t of s.teams) hungerCheck(s, t);
   // 引き上げの時刻を過ぎても長引いている(S25・S28)
   for (const t of s.teams) {
     if (t.order && !isReturn(t.order) && t.overdueDay !== d && isLate(s, t) && now >= retreatAt(s, t) + LATE_GRACE) {
@@ -908,6 +1207,9 @@ export function tick(s: RunState): boolean {
       else if (o.kind === 'scout' && o.left !== null) {
         o.left -= TICK;
         if (o.left <= 0) scoutDone(s, t);
+      } else if ((o.kind === 'camp' || o.kind === 'tent' || o.kind === 'level') && o.left !== null) {
+        o.left -= TICK;
+        if (o.left <= 0) jobDone(s, t);
       } else if (o.kind !== 'move') arrive(s, t);
     }
     if (t.eating) t.eating = Math.max(0, t.eating - TICK);

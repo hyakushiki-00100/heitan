@@ -6,6 +6,8 @@ import { autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/toza
 import {
   KIT_M,
   RULES,
+  type Answer,
+  type Ask,
   type RunState,
   type Team,
   WALL_NEED,
@@ -48,6 +50,11 @@ function pair(s: RunState, stats: Partial<Record<'scout' | 'climb' | 'wall' | 'l
   for (const id of r.team!.members) Object.assign(member(s, id).stats, { scout: 60, climb: 60, wall: 60, lead: 60, carry: 60, ...stats });
   return r.team!;
 }
+/** 朝は「始める」、暗くなったは夜も強行、撤退したいは強行。ほかは最初の返事 */
+function reply(a: Ask): Answer {
+  const want: Answer = a.kind === 'morning' ? 'go' : a.kind === 'dark' ? 'force' : 'push';
+  return answersFor(a.kind, a).includes(want) ? want : answersFor(a.kind, a)[0]!;
+}
 /** 次の連絡が来るまで進める。朝の連絡は「始める」、撤退したい・暗くなったは強行で答える。返すのは探査・報告の連絡 */
 function until(s: RunState, kinds: string[], max = 2000) {
   for (let i = 0; i < max; i++) {
@@ -55,7 +62,7 @@ function until(s: RunState, kinds: string[], max = 2000) {
     const a = s.asks[0];
     if (!a) continue;
     if (kinds.includes(a.kind)) return a;
-    answer(s, 0, a.kind === 'morning' ? 'go' : a.kind === 'dark' ? 'force' : 'push');
+    answer(s, 0, reply(a));
   }
   throw new Error('連絡が来ない');
 }
@@ -208,7 +215,7 @@ describe('工作', () => {
     expect(orderWork(s, t.id, 'BCS').ok).toBe(true);
     for (let i = 0; i < 2000 && team(s, t.id)!.order; i++) {
       runUntilStop(s, 1);
-      while (s.asks.length) answer(s, 0, s.asks[0]!.kind === 'morning' ? 'go' : s.asks[0]!.kind === 'dark' ? 'force' : 'push');
+      while (s.asks.length) answer(s, 0, reply(s.asks[0]!));
     }
     const used = 30 - team(s, t.id)!.goods.rope;
     const need = shortest(m, 'BCS', 'JS1')!.reduce((a, l) => a + Math.ceil(linkM(m, l) / KIT_M), 0);

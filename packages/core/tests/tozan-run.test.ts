@@ -57,7 +57,9 @@ function play(s: RunState, ticks: number, onAsk: (k: string) => 'retreat' | 'pus
     left -= runUntilStop(s, left);
     while (s.asks.length) {
       const a = s.asks[0]!;
-      answer(s, 0, a.kind === 'morning' ? 'go' : onAsk(a.kind));
+      const want = a.kind === 'morning' ? 'go' : onAsk(a.kind);
+      // 腹が減った・報告など、ここで扱わない連絡は最初の返事で答える
+      answer(s, 0, answersFor(a.kind, a).includes(want) ? want : answersFor(a.kind, a)[0]!);
     }
     if (left > 0 && !s.asks.length && !tick(s)) break;
     else left--;

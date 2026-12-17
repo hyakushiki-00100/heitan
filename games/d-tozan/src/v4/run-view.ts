@@ -1,7 +1,7 @@
-// D 登山(作り直し)の作戦の画面(第1期 1c・1d): 時計・地図・隊の窓・編成・命令・無線の連絡・探査・確定・工作・地点の窓。
-// キャンプと荷揚げ(1e)・天気とアタックと撤収(1f)の画面はこの上に足す。番号は docs/d-checklist.md。
+// D 登山(作り直し)の作戦の画面(第1期 1c〜1e): 時計・地図・隊の窓・編成・命令・無線の連絡・探査・確定・工作・地点の窓・
+// キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気。天気とアタックと撤収(1f)の画面はこの上に足す。番号は docs/d-checklist.md。
 import { type TMountain, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
-import { ITEM, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
+import { ITEM, ITEMS, type Item, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
 import {
   ANSWER_TEXT,
   RULES,
@@ -15,6 +15,12 @@ import {
   canForm,
   clock,
   confirmRoad,
+  levelMax,
+  orderCamp,
+  orderCarry,
+  orderLevel,
+  orderTent,
+  tentCap,
   orderScout,
   orderWork,
   roadText,
@@ -47,7 +53,16 @@ const PICK_HELP = {
   home: '地図で帰還先のキャンプを選んでください。',
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
+  camp: '地図でキャンプを作る地点を選んでください(テント1張を使い、半日かかります)。',
+  tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください。',
+  tentDel: '撤去するテントの数を決めて、地図でキャンプを選んでください。撤去したテントは隊が持ちます。',
+  level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。',
+  carry: '運ぶ物と数を決めて、地図で積む地点を選んでください。',
+  carry2: '地図で行き先を選んでください。着いたら止まって次の指示を待ちます(置く数は着いてから)。',
 } as const;
+type Pick = keyof typeof PICK_HELP;
+/** 数を決める命令 */
+const NEEDS_COUNT: Pick[] = ['tentAdd', 'tentDel', 'level', 'carry'];
 
 export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement): void {
   const m: TMountain = s.mountain;
@@ -55,7 +70,12 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   let running = false;
   let timer = 0;
   /** 地図で行き先を選んでいる命令 */
-  let picking: 'move' | 'home' | 'scout' | 'work' | null = null;
+  let picking: Pick | null = null;
+  /** 運搬で選んだ積む地点 */
+  let carryFrom: string | null = null;
+  /** テント・整地セット・運搬の数と、運搬する物 */
+  let count = 1;
+  let carryItem: Item = 'pack';
   /** 地点の窓に出す地点(S207) */
   let pt: string | null = null;
   let msg = '';
@@ -78,7 +98,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   function doing(t: Team): string {
     if (t.eating) return '食事中';
     if (t.bivouac) return 'ビバーク';
-    if (t.order) return `${t.order.label}(${pname(t.order.to)}へ)${t.force ? '・夜も強行' : ''}`;
+    const o = t.order;
+    if (o?.kind === 'carry') return `運搬(${ITEM[o.item].name}${o.n}個 ${pname(o.from)}→${pname(o.dest)}・${o.loaded ? '運んでいる' : '積みに行く'})${t.force ? '・夜も強行' : ''}`;
+    if (o) return `${o.label}(${pname(o.to)}${o.kind === 'move' ? 'へ' : 'で'})${o.kind !== 'move' && 'n' in o ? ` 残り${o.n}` : ''}${t.force ? '・夜も強行' : ''}`;
     return '待機';
   }
 
@@ -152,7 +174,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         return `<div class="mem"><b>${star}${esc(mb.name)}</b>
           <span class="bars"><span class="bar" title="体力 ${Math.round(mb.life)}"><i style="width:${mb.life}%" class="${mb.life < 30 ? 'low' : ''}"></i></span>
           <span class="bar st" title="持久力 ${Math.round(mb.stamina)}"><i style="width:${mb.stamina}%" class="${mb.stamina < 20 ? 'low' : ''}"></i></span></span>
-          <span class="k">${STATS.map((k) => `${STAT_NAME[k]}${mb.stats[k]}`).join(' ')}</span><span class="fb">${btn}</span></div>`;
+          <span class="k">満腹度 <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> 士気 <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b>・${STATS.map((k) => `${STAT_NAME[k]}${mb.stats[k]}`).join(' ')}</span><span class="fb">${btn}</span></div>`;
       })
       .join('');
     const here = s.stock[t.at];
@@ -177,13 +199,28 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         <button type="button" data-o="sethome" class="${picking === 'home' ? 'on' : ''}">帰還先変更…</button>
         <button type="button" data-o="scout" class="${picking === 'scout' ? 'on' : ''}">探査…</button>
         <button type="button" data-o="work" class="${picking === 'work' ? 'on' : ''}">工作…</button>
-        <button type="button" disabled title="1e で作る">運搬…</button>
-        <button type="button" disabled title="1e で作る">キャンプ…</button>
+        <button type="button" data-o="carry" class="${picking === 'carry' || picking === 'carry2' ? 'on' : ''}">運搬…</button>
+        <button type="button" data-o="camp" class="${picking === 'camp' ? 'on' : ''}">キャンプ設営…</button>
+        <button type="button" data-o="tentAdd" class="${picking === 'tentAdd' ? 'on' : ''}">テント増設…</button>
+        <button type="button" data-o="tentDel" class="${picking === 'tentDel' ? 'on' : ''}">テント撤去…</button>
+        <button type="button" data-o="level" class="${picking === 'level' ? 'on' : ''}">整地工作…</button>
         <button type="button" disabled title="1f で作る">アタック</button>
       </div>
-      ${picking ? `<p class="k">${PICK_HELP[picking]}<button type="button" class="small quiet" data-o="cancel">やめる</button></p>` : ''}
+      ${picking ? pickBox() : ''}
       <h3>隊員 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>${bars}
       <h3>物資</h3>${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
+  }
+
+  /** 地図で地点を選んでいる間の説明と、数・運ぶ物の入力 */
+  function pickBox(): string {
+    const p = picking!;
+    const item =
+      p === 'carry'
+        ? `<label>運ぶ物 <select data-item="1">${ITEMS.map((k) => `<option value="${k}" ${k === carryItem ? 'selected' : ''}>${ITEM[k].name}</option>`).join('')}</select></label> `
+        : '';
+    const num = NEEDS_COUNT.includes(p) ? `<label>数 <input type="number" min="1" max="99" value="${count}" data-count="1" inputmode="numeric"></label>` : '';
+    const from = p === 'carry2' && carryFrom ? `<span class="k">積む地点: ${esc(pname(carryFrom))}・${ITEM[carryItem].name} ${count}個。</span>` : '';
+    return `<div class="pick"><p class="k">${from}${PICK_HELP[p]}</p>${item || num ? `<p>${item}${num}</p>` : ''}<button type="button" class="small quiet" data-o="cancel">やめる</button></div>`;
   }
 
   // ---------- 見つけた道と確定(S52) ----------
@@ -198,6 +235,16 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `<h3>見つけた道</h3><ul class="roads">${rows}</ul>`;
   }
 
+  /** テントの数(S77・S82): 張ってある/張れる上限。整地で増やせるか */
+  function tentText(id: string): string {
+    if (id === s.bc) return 'ベースキャンプ(何人でも泊まれる)';
+    const cap = tentCap(s, id);
+    const up = levelMax(s, id) - (s.leveled[id] ?? 0);
+    const now = s.tents[id] ?? 0;
+    const icons = now <= 6 && cap <= 8 ? `${'⛺'.repeat(now)}${'・'.repeat(Math.max(0, cap - now))}` : '';
+    return `テント ${icons} ${now}/${cap}張${cap === 0 ? '(このままでは張れない)' : ''}${up > 0 ? `・整地であと最大${up}張` : '・整地できない'}`;
+  }
+
   // ---------- 地点の窓(S207・S42) ----------
   function pointBox(): string {
     if (!pt) return '';
@@ -210,7 +257,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       .join('・');
     return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${p.t}${p.good ? '・キャンプ適地' : ''}</span>
       <span class="k">風速 ${windAt(s, pt)}m/s 気温 —(天気は 1f で作る)</span>
-      <span class="k">テント ${'⛺'.repeat(Math.min(p.tent, 5))}${p.tent > 5 ? `×${p.tent}` : ''}${p.tent ? '' : '張れない'}</span>
+      <span class="k">${tentText(pt)}</span>
       ${gauge('雪崩の安全度', p.av)}${gauge('落石の安全度', p.rock)}
       ${ways ? `<span class="k">分かっている道: ${esc(ways)}</span>` : ''}
       <button type="button" class="small quiet" data-ptclose="1">閉じる</button></div>`;
@@ -228,6 +275,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
             ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
             : a.kind === 'dark'
               ? `${t ? teamName(t) : ''}「暗くなったのでビバークする」`
+              : a.kind === 'hungry'
+                ? `${t ? teamName(t) : ''}「${a.text ?? ''}」`
               : a.kind === 'scout'
                 ? `${t ? teamName(t) : ''}(探査)「${a.text ?? ''}」${a.road ? ' ※確定は「見つけた道」から' : ''}`
                 : `${t ? teamName(t) : ''}「${a.text ?? ''}」`;
@@ -288,22 +337,39 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       sel = d.tm;
       picking = null;
     } else if (d.pt && picking) {
-      act(
-        picking === 'move'
-          ? orderMove(s, t.id, d.pt)
-          : picking === 'home'
-            ? setHome(s, t.id, d.pt)
-            : picking === 'scout'
-              ? orderScout(s, t.id, d.pt)
-              : orderWork(s, t.id, d.pt),
-      );
+      const p = picking;
       picking = null;
+      if (p === 'carry') {
+        carryFrom = d.pt;
+        picking = 'carry2';
+      } else
+        act(
+          p === 'move'
+            ? orderMove(s, t.id, d.pt)
+            : p === 'home'
+              ? setHome(s, t.id, d.pt)
+              : p === 'scout'
+                ? orderScout(s, t.id, d.pt)
+                : p === 'work'
+                  ? orderWork(s, t.id, d.pt)
+                  : p === 'camp'
+                    ? orderCamp(s, t.id, d.pt)
+                    : p === 'tentAdd' || p === 'tentDel'
+                      ? orderTent(s, t.id, d.pt, count, p === 'tentAdd')
+                      : p === 'level'
+                        ? orderLevel(s, t.id, d.pt, count)
+                        : orderCarry(s, t.id, carryFrom!, d.pt, carryItem, count),
+        );
     } else if (d.pt) pt = pt === d.pt ? null : d.pt;
     else if (d.ptclose) pt = null;
     else if (d.cf) act(confirmRoad(s, d.cf));
     else if (d.o) {
-      const want = ({ move: 'move', sethome: 'home', scout: 'scout', work: 'work' } as const)[d.o as 'move'];
-      if (want) picking = picking === want ? null : want;
+      const want = (d.o === 'sethome' ? 'home' : d.o in PICK_HELP && d.o !== 'carry2' ? d.o : null) as Pick | null;
+      if (want) picking = picking === want || (want === 'carry' && picking === 'carry2') ? null : want;
+      // 数の初めの値: 持っている数(テント増設・整地)、張ってある数は地点ごとなので1、運搬は1
+      if (picking === 'tentAdd') count = Math.max(1, t.goods.tent);
+      else if (picking === 'level') count = Math.max(1, t.goods.level);
+      else if (picking) count = 1;
       else if (d.o === 'cancel') picking = null;
       else if (d.o === 'home') act(orderHome(s, t.id));
       else if (d.o === 'bc') act(orderBC(s, t.id));
@@ -317,6 +383,13 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     } else if (d.to && d.mb) act(moveMember(s, d.mb, d.to));
     else if (d.g && d.n) act(moveGoods(s, t.id, 'here', d.g as keyof Stock, Number(d.n)));
     render();
+  };
+
+  // 数と運ぶ物の入力(描き直すと消えないよう、値だけ覚える)
+  app.onchange = app.oninput = (e) => {
+    const el = e.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.count) count = Math.max(1, Math.floor(Number(el.value)) || 1);
+    if (el.dataset.item) carryItem = el.value as Item;
   };
 
   // 自動確認(スクリーンショットのスクリプト)から状態を見られるようにする
