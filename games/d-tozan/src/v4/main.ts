@@ -1,6 +1,7 @@
 // D 登山(作り直し)の画面。第1期 1b: 最初の画面(P1)と計画(P2〜P5)。
 // 作戦の画面は 1c 以降で足す。番号は docs/d-checklist.md。
 import m0 from '../../data/mountain1.json';
+import m1 from '../../data/mountain2.json';
 import { type TMountain, pointOf } from '../../../../packages/core/src/tozan/map';
 import {
   ITEM,
@@ -28,11 +29,13 @@ import {
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
 import { type RunState, startRun } from '../../../../packages/core/src/tozan/run';
-import { type Campaign, type YearRecord, closeYear, evaluationOf, firstSummit, isCampaign, newCampaign, planOf, recruit, rename, upgradeCampaign, yearsOf } from '../../../../packages/core/src/tozan/campaign';
+import { type Campaign, type YearRecord, bcCounts, closeYear, evaluationOf, firstSummit, openMountains, isCampaign, newCampaign, planOf, recruit, rename, upgradeCampaign, yearsOf } from '../../../../packages/core/src/tozan/campaign';
 import { awardsOf, clipOf, counts, titleOf } from '../../../../packages/core/src/tozan/record';
 import { loadJson, saveJson } from '../../../../packages/platform/src/storage';
 
-const mountain = m0 as unknown as TMountain;
+/** 山の並び(S171 山の段階。1番目が易しい) */
+const MOUNTAINS = [m0, m1] as unknown as TMountain[];
+let mountain: TMountain = MOUNTAINS[0]!;
 const app = document.getElementById('app')!;
 const stepsNav = document.getElementById('steps')!;
 
@@ -210,6 +213,12 @@ function planMap(bcId: string | null): string {
 
 /** P2 計画1: 山と BC */
 function bcView(): string {
+  // S171 山の段階: 登れる山を選ぶ(2番目からは1つ前の山に登頂すると選べる。仮)
+  const open = openMountains(campaign, MOUNTAINS);
+  const ms = MOUNTAINS.map((mt, i) => {
+    const ok = open.includes(mt);
+    return `<button type="button" data-mountain="${mt.id}" class="${mt === mountain ? 'on' : ''}" ${ok ? '' : 'disabled'}>${esc(mt.name)} ${pointOf(mt, mt.summit).alt}m${ok ? '' : ` <small>${esc(MOUNTAINS[i - 1]!.name)}に登頂すると選べる</small>`}</button>`;
+  }).join('');
   const bcs = mountain.bcs
     .map((b) => `<button type="button" data-bc="${b.id}" class="${plan.bc === b.id ? 'on' : ''}">${esc(b.name)}</button>`)
     .join('');
@@ -227,12 +236,13 @@ function bcView(): string {
       .join('');
     detail = `<h3>作戦アドバイス</h3><p>${esc(i.bc.advice)}</p>
       <table><tr><th>BC の標高</th><td class="num">${i.alt}m</td><th>予想の標高差</th><td class="num">${i.heightDiff}m</td></tr>
-      <tr><th>予想のルート総距離</th><td class="num">${i.routeM.toLocaleString('ja-JP')}m</td><th>作戦・登頂</th><td class="num">0回・0回</td></tr></table>
+      <tr><th>予想のルート総距離</th><td class="num">${i.routeM.toLocaleString('ja-JP')}m</td><th>作戦・登頂</th><td class="num">${bcCounts(campaign, mountain.id, plan.bc).ops}回・${bcCounts(campaign, mountain.id, plan.bc).summits}回</td></tr></table>
       <h3>ルート</h3><div class="scroll"><table>
       <tr><th>ルート</th><th>難易度</th><th>滑落</th><th>雪崩</th><th>強風</th><th>落石</th><th>距離</th><th>登攀</th><th>登壁</th></tr>${rows}</table></div>
       <p class="k">距離と道具(セットの数)は目安です。実際の道は探査で見つけます。</p>`;
   }
-  return `<h2>${esc(mountain.name)}(${pointOf(mountain, mountain.summit).alt}m)</h2>
+  return `<div class="bcs mts">${ms}</div><h2>${esc(mountain.name)}(${pointOf(mountain, mountain.summit).alt}m)</h2>
+    ${mountain.cold ? `<p class="k">雪の山。${mountain.cold.above}m を超えると急に冷え込み、凍傷になりやすい。</p>` : ''}
     <div class="cols"><div>${planMap(plan.bc)}</div><div><div class="bcs">${bcs}</div>${detail}
     <div class="row"><button type="button" class="primary" data-go="month" ${plan.bc ? '' : 'disabled'}>次へ: 時期</button></div></div></div>`;
 }
@@ -301,6 +311,7 @@ function budgetView(): string {
 
 function render(): void {
   renderSteps();
+  document.getElementById('title')!.textContent = `${mountain.name} 遠征`;
   const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, newyear: newYearView, record: recordView, roster: rosterView };
   app.innerHTML = v[screen]();
 }
@@ -313,7 +324,7 @@ function buyBy(k: Item, n: number): void {
 
 document.addEventListener('click', (e) => {
   if (started) return;
-  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-month],[data-act],[data-buy],[data-hire],[data-rename]');
+  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-mountain],[data-month],[data-act],[data-buy],[data-hire],[data-rename]');
   if (!t) return;
   const d = t.dataset;
   if (d.go) return go(d.go as Screen);
@@ -332,6 +343,14 @@ document.addEventListener('click', (e) => {
       const r = rename(campaign, d.rename, name);
       if (!r.ok) alert(r.why);
       else save();
+    }
+    return render();
+  }
+  if (d.mountain) {
+    const mt = openMountains(campaign, MOUNTAINS).find((x) => x.id === d.mountain);
+    if (mt && mt !== mountain) {
+      mountain = mt;
+      plan = planOf(campaign, mountain);
     }
     return render();
   }

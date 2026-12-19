@@ -120,6 +120,25 @@ const evalYear = (h: YearRecord): EvalYear => ({
 /** 隊の評価(S168) */
 export const evaluationOf = (c: Campaign): Evaluation => evaluate(c.history.map(evalYear), c.awards.length);
 export const yearsOf = (c: Campaign): EvalYear[] => c.history.map(evalYear);
+/**
+ * 登れる山(S171 山の段階)。並びの1番目はいつでも選べ、2番目からは、1つ前の山に一度登頂すると選べる。
+ * 手本で山がどう増えていくか(最初から全部選べるのか、登頂で増えるのか)は**わからない**ので仮
+ */
+export function openMountains<M extends { id: string }>(c: Campaign, order: M[]): M[] {
+  const out: M[] = [];
+  for (const [i, m] of order.entries()) {
+    if (i > 0 && firstSummit(c, order[i - 1]!.id)) break;
+    out.push(m);
+  }
+  return out;
+}
+
+/** BC ごとの作戦の回数と登頂の回数(作戦アドバイスの「その BC での作戦回数/登頂回数」。手本 img145) */
+export function bcCounts(c: Campaign, mountainId: string, bc: string): { ops: number; summits: number } {
+  const hs = c.history.filter((h) => h.mountain === mountainId && h.bc === bc);
+  return { ops: hs.length, summits: hs.filter((h) => h.summits > 0).length };
+}
+
 /** その山に隊として初めて登るか(新聞の切り抜き S242) */
 export const firstSummit = (c: Campaign, mountainId: string): boolean => !c.history.some((h) => h.mountain === mountainId && h.summits > 0);
 

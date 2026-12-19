@@ -400,7 +400,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
             ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
             : a.kind === 'dark'
               ? `${t ? teamName(t) : ''}「暗くて、これ以上動くのは危ない。ここでビバークしようと思う」`
-              : a.kind === 'omen'
+              : a.kind === 'omen' || (a.kind === 'event' && !t)
                 ? `${a.text ?? ''}`
               : a.kind === 'hungry' || a.kind === 'campdone'
                 ? `${t ? teamName(t) : ''}「${a.text ?? ''}」`

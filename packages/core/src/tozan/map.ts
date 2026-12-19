@@ -119,6 +119,8 @@ export interface TMountain {
   /** 地図の1辺(m) */
   scale: number;
   summit: string;
+  /** 雪の山(S171): above(m)より上は高さの割に寒い。500m 上がるまでに drop ℃ 下がる(仮) */
+  cold?: { above: number; drop: number };
   bcs: TBC[];
   points: TPoint[];
   links: TLink[];

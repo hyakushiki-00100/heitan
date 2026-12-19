@@ -166,6 +166,13 @@ export const RULES = {
   // ---- 2c: 災害・負傷・迷走(S10・S115〜S124・S142〜S149・S160・S190・S195・S212・S232。向きは手本どおり、量はすべて仮) ----
   /** 災害の起き方の全体の倍率(テストで 0 にして外す。遊びでは 1) */
   disasters: 1,
+  // ---- 3d: イベント・雑談の無線(S158・S238。種類は手本どおり、起き方と効き目はすべて仮) ----
+  /** イベントと雑談の起き方の全体の倍率(テストで 0 にして外す。遊びでは 1) */
+  events: 1,
+  /** 1日に1回(昼)、イベントが起きる見込み */
+  eventRate: 0.2,
+  /** 動いている隊が1時間に雑談の無線をよこす見込み(1隊1日1回まで) */
+  chatRate: 0.05,
   /** 雪崩: 安全度0の地点に隊が1時間いると起きる見込み。(100−安全度)÷100 の2乗で効く(S44・S46) */
   avRate: 0.04,
   /** 隊のいないキャンプでも起きる(テントが壊れる。S118)。隊がいるときの何倍か */
@@ -346,6 +353,8 @@ export interface Team {
   eating: number;
   /** 強風で「行動が困難」と言った日(S109。その日は二度言わない) */
   windDay: number;
+  /** 雑談の無線をよこした日(S238。1日1回まで) */
+  chatDay: number;
   /** 「腹が減った」を最後に言った時刻(分) */
   hungryAt: number;
   /** 使用中の酸素(S113): 残りを「隊員1人が吸える分」で持つ。本数 = 切り上げ(残り ÷ 720) */
@@ -357,7 +366,7 @@ export interface Team {
   /** 迷走(S147): ルートを見失って一歩も動けない。無線は通じる */
   lost: boolean;
 }
-export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry' | 'campdone' | 'omen' | 'wind' | 'ams' | 'hurt' | 'oxy' | 'mild';
+export type AskKind = 'morning' | 'dusk' | 'late' | 'dark' | 'scout' | 'report' | 'hungry' | 'campdone' | 'omen' | 'wind' | 'ams' | 'hurt' | 'oxy' | 'mild' | 'event' | 'chat';
 export interface Ask {
   kind: AskKind;
   team?: string;
@@ -453,7 +462,9 @@ export const weatherNow = (s: RunState): Weather => s.weather[day(s.min) - 1] ??
 export function tempAt(s: RunState, point: string): number {
   return Math.round(tempAtAlt(s, pointOf(s.mountain, point).alt));
 }
-const tempAtAlt = (s: RunState, alt: number): number => (MONTH_TEMP[s.month] ?? 0) - (6.5 * (alt - 4000)) / 1000 + WEATHER_RULES[weatherNow(s).kind].temp;
+const tempAtAlt = (s: RunState, alt: number): number => (MONTH_TEMP[s.month] ?? 0) - (6.5 * (alt - 4000)) / 1000 + WEATHER_RULES[weatherNow(s).kind].temp - coldAt(s.mountain, alt);
+/** 雪の山の上の方の寒さ(S171「7000m 付近から寒く凍傷になりやすい」。式は仮) */
+export const coldAt = (m: TMountain, alt: number): number => (m.cold && alt > m.cold.above ? m.cold.drop * Math.min(1, (alt - m.cold.above) / 500) : 0);
 /** 天気が悪い(雪・大雪・吹雪)か */
 export const snowy = (s: RunState): boolean => SNOWY.includes(weatherNow(s).kind);
 /** 風速(m/s)。その日の基準 × 地点の風の当たり方(S41・S48・S182)。式は仮 */
@@ -520,6 +531,7 @@ export function startRun(plan: Plan, seed: number, carry?: Knowledge): RunState 
     overdueDay: 0,
     eating: 0,
     windDay: 0,
+    chatDay: 0,
     hungryAt: -Infinity,
     oxyLeft: 0,
     oxyN: 0,
@@ -659,7 +671,7 @@ export function newTeam(s: RunState, from: string, ids: string[]): R & { team?: 
   const leader = ids.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
   const cap = leadCap(member(s, leader).stats.lead);
   if (ids.length > cap) return NO(`統率が足りない(${member(s, leader).name}が率いられるのは${cap}人まで)`);
-  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, windDay: 0, hungryAt: -Infinity, oxyLeft: 0, oxyN: 0 };
+  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, windDay: 0, chatDay: 0, hungryAt: -Infinity, oxyLeft: 0, oxyN: 0 };
   s.nextTeam++;
   src.members = src.members.filter((id) => !ids.includes(id));
   if (!src.members.includes(src.leader)) src.leader = src.members.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
@@ -1267,7 +1279,8 @@ export type Answer =
   | 'tobc'
   | 'down'
   | 'oxymore'
-  | 'oxysave';
+  | 'oxysave'
+  | 'chatok';
 export const ANSWER_TEXT: Record<Answer, string> = {
   go: '今日の行動を始める',
   allwait: '全員待機',
@@ -1305,6 +1318,8 @@ export const ANSWER_TEXT: Record<Answer, string> = {
   // 酸素が切れた(S113。続けるか温存するか。文は自作)
   oxymore: '予備のボンベを続けて使ってくれ',
   oxysave: '残りは温存してくれ',
+  // 雑談の無線(S238。文は自作)
+  chatok: 'そうか。気をつけて進んでくれ',
 };
 export function answersFor(k: AskKind, a?: Ask): Answer[] {
   if (k === 'morning') return ['go', 'allwait'];
@@ -1319,6 +1334,7 @@ export function answersFor(k: AskKind, a?: Ask): Answer[] {
   if (k === 'mild') return ['amsgo', 'amsrest'];
   if (k === 'hurt') return ['tobc', 'stay', 'down'];
   if (k === 'oxy') return ['oxymore', 'oxysave'];
+  if (k === 'chat') return ['chatok'];
   return ['ok'];
 }
 
@@ -2024,6 +2040,117 @@ function omen(s: RunState, now: number): void {
   }
 }
 
+// ---------------- イベント・雑談の無線(第3期 3d。S158・S238) ----------------
+/** イベントを決める時刻(昼。仮) */
+const EVENT_AT = 12 * 60;
+const draw = (s: RunState): number => {
+  const rng = new Rng(s.rngState);
+  const r = rng.next();
+  s.rngState = rng.state;
+  return r;
+};
+const pick = <T>(s: RunState, xs: T[]): T => xs[Math.floor(draw(s) * xs.length)]!;
+const cheer = (ms: RMember[], n: number) => {
+  for (const m of ms) if (!m.out) m.morale = Math.min(100, m.morale + n);
+};
+/** イベントの種類(S158。手本の7種。起きる条件と効き目は手本の資料が無いので仮。文は自作) */
+export type EventKind = 'birthday' | 'mail' | 'eclipse' | 'feast' | 'comet' | 'relic' | 'fossil';
+/** 岩の多い地形(化石が見つかる所。仮) */
+const ROCKY = ['ガレ場', 'モレーン', '岩壁', 'スラブ', 'ロック・クリフ'];
+/**
+ * その日のイベント(S158)。昼に eventRate の見込みで1つ起き、無線で知らせる(返事は「了解」だけ):
+ * - 誕生日: 隊員の1人の誕生日を同じ隊で祝う(その隊の士気 +15)
+ * - メールランナー: 麓から手紙が届く(BC にいる隊員の士気 +10)
+ * - 日食・彗星: みなで空を見上げる(全員の士気 +5)
+ * - 豪華な食事: BC で食料パックを1つ余分に使ってごちそう(BC にいる隊員の士気 +15・満腹)。BC にパックが無いと起きない
+ * - 残留物の発見: 山の上の隊が昔の登山隊の残したものを見つける(知らせだけ)
+ * - 化石の発見: 岩の多い地点の隊が化石を見つける(その隊の士気 +5)
+ */
+export function dayEvent(s: RunState, force?: EventKind): EventKind | null {
+  if (!force && draw(s) >= RULES.eventRate * RULES.events) return null;
+  const live = (t: Team) => teamMembers(s, t).filter((m) => !m.out);
+  const atBC = s.teams.filter((t) => t.at === s.bc && !t.on && live(t).length);
+  const up = s.teams.filter((t) => (t.at !== s.bc || t.on) && live(t).length);
+  const rocky = up.filter((t) => !t.on && ROCKY.includes(pointOf(s.mountain, t.at).t));
+  const food = (s.stock[s.bc]?.pack ?? 0) > 0;
+  const can: Record<EventKind, boolean> = {
+    birthday: s.teams.some((t) => live(t).length),
+    mail: atBC.length > 0,
+    eclipse: true,
+    feast: atBC.length > 0 && food,
+    comet: true,
+    relic: up.length > 0,
+    fossil: rocky.length > 0,
+  };
+  const kinds = (Object.keys(can) as EventKind[]).filter((k) => can[k]);
+  const k = force ?? (kinds.length ? pick(s, kinds) : null);
+  if (!k || !can[k]) return null;
+  let text = '';
+  let team: Team | undefined;
+  if (k === 'birthday') {
+    team = pick(s, s.teams.filter((t) => live(t).length));
+    const who = pick(s, live(team));
+    cheer(live(team), 15);
+    text = `今日は${who.name}の誕生日だ。ささやかに祝った`;
+  } else if (k === 'mail') {
+    for (const t of atBC) cheer(live(t), 10);
+    text = '麓からメールランナーが手紙を届けてくれた。BC の皆が喜んでいる';
+  } else if (k === 'eclipse') {
+    cheer(s.members, 5);
+    text = '日食だ。昼なのに空が暗くなっていく。皆で見上げた';
+  } else if (k === 'feast') {
+    s.stock[s.bc]!.pack -= 1;
+    for (const t of atBC)
+      for (const m of live(t)) {
+        m.full = RULES.fullMax;
+        m.morale = Math.min(100, m.morale + 15);
+      }
+    text = 'BC でとっておきの食材を使って、豪華な食事にした(食料パックを1つ使った)';
+  } else if (k === 'comet') {
+    cheer(s.members, 5);
+    text = 'ゆうべは、長い尾を引く彗星が見えたそうだ';
+  } else if (k === 'relic') {
+    team = pick(s, up);
+    text = '昔の登山隊が残したロープと空き缶を見つけた。山にはこんな物が残るのだな';
+  } else {
+    team = pick(s, rocky);
+    cheer(live(team), 5);
+    text = `${pointOf(s.mountain, team.at).alt}m の岩の中に、貝の化石を見つけた。ここは昔、海の底だったのだ`;
+  }
+  s.asks.push({ kind: 'event', ...(team ? { team: team.id } : {}), text });
+  log(s, `${team ? `${teamName(team)}: ` : ''}${text}`);
+  diary(s, text.split('。')[0]!);
+  return k;
+}
+
+/**
+ * 雑談の無線(S238。手本「頂上がよく見える」などの無線 → 返事)。毎時ちょうどに、動いている隊が chatRate の見込みでよこす。
+ * 1隊1日1回まで。文は自作で、天気・高さ・時刻で変える。返事に効き目は無い(仮)
+ */
+export function chat(s: RunState, force = false): boolean {
+  const d = day(s.min);
+  let said = false;
+  for (const t of s.teams) {
+    if (!t.order || isReturn(t.order) || !moving(t, s.min) || t.chatDay === d) continue;
+    if (!force && draw(s) >= RULES.chatRate * RULES.events) continue;
+    t.chatDay = d;
+    const alt = altOf(s, t);
+    const w = weatherNow(s).kind;
+    const lines = [
+      ...(w === '快晴' || w === '晴' ? ['頂上がよく見える。雲ひとつない', '遠くの山並みまで見渡せる'] : []),
+      ...(SNOWY.includes(w) ? ['雪がやまない。足元に気をつけて進む'] : []),
+      ...(alt >= 6500 ? ['空の色が濃くなってきた。息が苦しいが、もう少しだ'] : []),
+      ...(tod(s.min) >= 16 * 60 ? ['日が傾いてきた。影が長い'] : []),
+      '皆、調子はいいようだ',
+    ];
+    const text = pick(s, lines);
+    s.asks.push({ kind: 'chat', team: t.id, text });
+    log(s, `${teamName(t)}: 「${text}」`);
+    said = true;
+  }
+  return said;
+}
+
 // ---------------- 成長(第3期 3a。S13・S14・S187・S241。量はすべて仮) ----------------
 /** 成長の足跡の1人分(S241。手本の画面: 能力8つの前→後・高所経験値・ランク) */
 export interface Growth {
@@ -2382,6 +2509,9 @@ export function tick(s: RunState): boolean {
   }
   // 天気の前触れ(S99・S225): 6:00 に気圧計、21:00 に月の暈。当たる割合は仮
   if (now === OMEN_BARO || now === OMEN_HALO) omen(s, now);
+  // イベント(S158)と雑談の無線(S238)
+  if (now === EVENT_AT) dayEvent(s);
+  if (now % 60 === 0) chat(s);
   // 食事(S24)
   if (MEALS.includes(now)) for (const t of s.teams) meal(s, t);
   // 引き上げの時刻を過ぎても長引いている(S25・S28)
