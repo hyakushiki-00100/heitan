@@ -208,6 +208,11 @@ export const RULES = {
   injDrain: -1,
   /** 若手だけの隊(登攀がみなこれ未満)は、強風の日に稜線を進めない(S123) */
   youngClimb: 40,
+  // ---- 2d: 救助・捜索・重傷で隊を去る・隊長交代(S19・S26・S155〜S156・S161〜S163・S228・S233。量はすべて仮) ----
+  /** 事故の被害の重さがこれ以上だと、その場で「重傷で隊を去る」(手本の即死の置き換え。S120・S122「新人は即死することがよくある」) */
+  outInstant: 1.05,
+  /** 捜索: 迷走した隊のいる地点に着いてから見つけるまでの時間(分) */
+  searchMin: 60,
 };
 
 /** 壁を進むのに要る隊の登壁(いちばん高い1人。S49)。足りないと「どうしても進めません」。境目は仮(氷雪壁は岩壁より登りやすい) */
@@ -258,6 +263,13 @@ export interface RMember extends Member {
   /** 負傷 0=なし 1=軽度 2=中度 3=重度(S142〜S146)と、BC で休んだ時間 */
   inj: number;
   injRest: number;
+  /**
+   * 重傷で隊を去る(手本の死亡の置き換え。S155・S163。2026-12-15 承認)。意識がなく運ばれる(60kg)。
+   * BC に運ぶと麓の病院へ送られ、二度と参加できない(S156)
+   */
+  out: boolean;
+  /** 遠征から外れた: 'out' 重傷で隊を去った/'hospital' 重い障害で麓の病院へ送られた(この遠征だけ。仮) */
+  left?: 'out' | 'hospital';
   /** 疲労・衰弱・昏睡を知らせたか(状態に入ったときに一度だけ) */
   told: { tired?: boolean; weak?: boolean; coma?: boolean };
 }
@@ -278,7 +290,9 @@ export type Order =
   /** アタック(S164・S227): 頂上へ。登頂したら自分で帰還先へ帰る */
   | { kind: 'attack'; to: string; label: 'アタック' }
   /** 合流(S228): 相手の隊のいる地点へ行き、会えば1つの隊になる(推測) */
-  | { kind: 'join'; to: string; label: '合流'; target: string };
+  | { kind: 'join'; to: string; label: '合流'; target: string }
+  /** 捜索(S19・S161・S228): 迷走した隊のいる地点へ行き、left 分かけて探す。見つけると相手はルートに戻る */
+  | { kind: 'search'; to: string; label: '捜索'; target: string; left: number | null };
 /** 帰る命令(引き上げの要望の対象にならない) */
 export type MoveLabel = '移動' | '帰還' | 'BC帰還' | 'キャンプ移動';
 const isReturn = (o: Order | null): boolean => !!o && (o.label === '帰還' || o.label === 'BC帰還');
@@ -342,7 +356,7 @@ export interface Ask {
   text?: string;
   /** 'scout': 見つけた道が頂上に届いた(S222) */
   summit?: boolean;
-  /** 'ams'・'hurt': 誰が */
+  /** 'ams'・'hurt'・病院へ送った知らせ: 誰が */
   member?: string;
 }
 export interface RunState {
@@ -463,6 +477,7 @@ export function startRun(plan: Plan, seed: number): RunState {
       faint: 0,
       inj: 0,
       injRest: 0,
+      out: false,
       told: {},
     }));
   const leader = members.reduce((a, b) => (b.stats.lead > a.stats.lead ? b : a)).id;
@@ -531,7 +546,7 @@ export function startRun(plan: Plan, seed: number): RunState {
 /** 1人が運べる重さ(kg。仮) */
 export const memberCap = (m: Member): number => RULES.capBase + ('fbLv' in m ? eff(m as RMember, 'carry') : m.stats.carry) * RULES.capPer;
 /** 意識がない(自分で動けず、運ばれる): 重度の高度障害・重度の凍傷・気絶・昏睡(S130・S134・S151・S154) */
-export const isDown = (m: RMember): boolean => m.ams >= 3 || m.fbLv >= 3 || m.inj >= 3 || m.faint > 0 || m.life < RULES.coma;
+export const isDown = (m: RMember): boolean => m.out || m.ams >= 3 || m.fbLv >= 3 || m.inj >= 3 || m.faint > 0 || m.life < RULES.coma;
 /** 山側(上)へ動けない隊員(S133・S129・S139・S141) */
 export const cannotClimb = (m: RMember): boolean => isDown(m) || m.ams >= 2 || m.fbLv >= 2 || m.inj >= 2 || m.ill;
 /** 能力が下がっている(中度以上の凍傷・負傷。S129・S144・S10) */
@@ -540,6 +555,7 @@ const impairedNow = (m: RMember): boolean => m.fbLv >= 2 || m.inj >= 2;
 export const eff = (m: RMember, k: Stat): number => (k !== 'lead' && impairedNow(m) ? Math.round(m.stats[k] * RULES.impaired) : m.stats[k]);
 /** 隊員の障害の一覧(S125。画面の札とテストに使う) */
 export function ailments(m: RMember): { name: string; lv: number }[] {
+  if (m.out) return [{ name: '重傷(隊を去る)', lv: 3 }];
   const out: { name: string; lv: number }[] = [];
   const LV = ['', '軽度', '中度', '重度'];
   if (m.faint > 0) out.push({ name: '気絶', lv: 3 });
@@ -898,7 +914,14 @@ export function withdraw(s: RunState): R {
   if (s.ended) return NO('もう撤収した');
   if (s.asks.length) return NO('返事を待っている連絡がある');
   const away = s.teams.filter((t) => t.on || t.at !== s.bc || t.order);
-  if (away.length) return NO(`全隊が BC に戻っていない(${away.map(teamName).join('・')})`);
+  // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(手本は遺体を置いたまま撤収できる。S156。扱いは仮)
+  const stay = away.filter((t) => teamMembers(s, t).every((m) => m.out));
+  if (away.length > stay.length) return NO(`全隊が BC に戻っていない(${away.filter((t) => !stay.includes(t)).map(teamName).join('・')})`);
+  for (const t of stay)
+    for (const m of teamMembers(s, t)) {
+      m.left = 'out';
+      diary(s, `${m.name} 山に残したまま撤収`);
+    }
   const garbage: string[] = [];
   let garbageKg = 0;
   for (const p of new Set([...s.camps, ...Object.keys(s.stock)])) {
@@ -1486,6 +1509,10 @@ function arrive(s: RunState, t: Team, walked = false): void {
   } else if (o.kind === 'work') o.working = true;
   else if (o.kind === 'attack') summit(s, t);
   else if (o.kind === 'join') joined(s, t, o.target);
+  else if (o.kind === 'search') {
+    o.left = RULES.searchMin;
+    if (walked) report(s, t, '捜索する地点に着いた。これから探す');
+  }
   else if (o.kind === 'camp') {
     o.left = RULES.campMin;
     if (walked) report(s, t, 'キャンプを作る地点に着いた。これから設営する');
@@ -1674,6 +1701,7 @@ function body(s: RunState, t: Team, walked: boolean): void {
   const sleeping = !walked && (isDark(s) || s.min < t.sleepUntil);
   const bed = sleeping && sheltered(s, t) ? 1 : RULES.bivouacRest;
   for (const m of teamMembers(s, t)) {
+    if (m.out) continue;
     if (walked) {
       m.stamina += RULES.staminaWalk * windy * h;
       if (m.stamina <= 0) m.life += RULES.lifeExhausted * h;
@@ -1732,8 +1760,8 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
     }
   }
   const sickLv = (m: RMember) => Math.max(m.ams, m.fbLv, m.inj, m.ill ? 2 : 0);
-  const wasSick = ms.filter((m) => sickLv(m) > 0).length;
-  const wasBad = ms.filter((m) => sickLv(m) >= 2).length;
+  const wasSick = ms.filter((m) => sickLv(m) > 0 && !m.out).length;
+  const wasBad = ms.filter((m) => sickLv(m) >= 2 && !m.out).length;
   // 凍傷の寒さ(S114・S127・S236): 気温(高さ・月・天気)+夜と朝の冷え込み+風。テントの中は風がなく暖かい
   const inTent = !walked && sheltered(s, t);
   const chill = isDark(s) || tod(s.min) < 10 * 60 ? RULES.coldNight : 0;
@@ -1741,6 +1769,7 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
   const bivouac = !walked && !inTent && (t.bivouac || sleeping);
   const atBC = t.at === s.bc && !t.on;
   for (const m of ms) {
+    if (m.out) continue;
     m.high = Math.max(m.high, alt);
     // 睡眠
     if (sleeping) m.sleep += RULES.sleepGain * bed * (m.ams >= 2 ? 0 : m.ams === 1 ? 0.5 : 1) * h;
@@ -1807,7 +1836,8 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
         }
       } else if (m.inj === 1 && inTent && roll(s) < RULES.injHealCamp * h) m.inj = 0;
     }
-    if (m.inj >= 3 && !atBC) m.life = Math.max(0, m.life + RULES.injDrain * h);
+    // 重い障害(負傷・高度障害・凍傷の重度)は、BC に下ろして病院へ送らないと体力が減っていく(S134・S130・S145「何もしないと死亡」。2d)
+    if ((m.inj >= 3 || m.ams >= 3 || m.fbLv >= 3) && !atBC) m.life = Math.max(0, m.life + RULES.injDrain * h);
     // 気絶(S150・S151): 極度の睡眠不足で気を失い、しばらくすると気がつく
     if (m.faint > 0) {
       m.faint = Math.max(0, m.faint - TICK);
@@ -1829,8 +1859,11 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
       report(s, t, `${m.name}がひどく弱っている(衰弱)。動かし続けると危ない`);
     } else if (m.life > RULES.weak + 10) m.told = { ...m.told, weak: false, coma: false };
   }
-  const nowSick = ms.filter((m) => sickLv(m) > 0).length;
-  const nowBad = ms.filter((m) => sickLv(m) >= 2).length;
+  // 体力が尽きた隊員は、重傷で隊を去る(S155 ①〜③・S163 の置き換え)
+  for (const m of ms) if (!m.out && m.life <= 0) goOut(s, t, m, '体力が尽きて倒れ');
+  leaderCheck(s, t);
+  const nowSick = ms.filter((m) => sickLv(m) > 0 && !m.out).length;
+  const nowBad = ms.filter((m) => sickLv(m) >= 2 && !m.out).length;
   if (wasSick && !nowSick) report(s, t, '障害の出ていた者は、みな回復した');
   else if (nowBad < wasBad && nowSick === wasSick) report(s, t, '障害のひどかった者が、だいぶよくなった');
 }
@@ -1883,7 +1916,7 @@ function down(s: RunState, t: Team, m: RMember, text: string): void {
 function feed(s: RunState, t: Team, from: Stock, max: number): number {
   // 意識のある隊員と一緒なら、意識のない隊員も食べられる。全員が意識なしなら食べない(S151)
   if (teamMembers(s, t).every(isDown)) return 0;
-  const hungry = teamMembers(s, t).filter((m) => !m.ate).sort((a, b) => a.full - b.full);
+  const hungry = teamMembers(s, t).filter((m) => !m.ate && !m.out).sort((a, b) => a.full - b.full);
   let n = 0;
   for (const m of hungry.slice(0, max)) {
     if (from.meal < 1) break;
@@ -1898,7 +1931,7 @@ function feed(s: RunState, t: Team, from: Stock, max: number): number {
 /** パックを開けて、足りない分を食べる。開けた残りは携帯食料として残る(S85・S95) */
 function feedFromPacks(s: RunState, t: Team, from: Stock, rest: Stock): number {
   let n = 0;
-  while (teamMembers(s, t).some((m) => !m.ate) && from.pack > 0) {
+  while (teamMembers(s, t).some((m) => !m.ate && !m.out) && from.pack > 0) {
     from.pack--;
     rest.meal += MEALS_PER_PACK;
     n += feed(s, t, rest, t.members.length);
@@ -1961,6 +1994,82 @@ function omen(s: RunState, now: number): void {
   }
 }
 
+// ---------------- 救助・病院・隊長交代(第2期 2d。S155〜S156・S161〜S163・S233。量は仮) ----------------
+/** 重傷で隊を去る(死亡の置き換え。S155・S163)。意識がなく運ばれる。動いていれば止めて下ろし方を聞く */
+function goOut(s: RunState, t: Team, m: RMember, cause: string): void {
+  m.out = true;
+  m.life = 0;
+  diary(s, `${m.name} 重傷`);
+  down(s, t, m, `${m.name}が${cause}、重傷を負った。もう登山は続けられない。BC まで運んで下ろさないといけない`);
+}
+/**
+ * 隊長が倒れる・隊を離れると、意識のある隊員のうち統率のいちばん高い人が隊を引き継ぐ(S160・S233)。
+ * 引き継いだ人の統率では率いきれない人数になることがある(その隊は帰る命令だけ受ける。S247)
+ */
+function leaderCheck(s: RunState, t: Team): void {
+  if (!t.members.length) return;
+  const gone = !t.members.includes(t.leader);
+  if (!gone && !isDown(member(s, t.leader))) return;
+  const up = teamMembers(s, t).filter((m) => !isDown(m));
+  if (!up.length) {
+    if (gone) t.leader = t.members[0]!;
+    return;
+  }
+  const next = up.reduce((a, b) => (b.stats.lead > a.stats.lead ? b : a));
+  const old = member(s, t.leader).name;
+  t.leader = next.id;
+  report(s, t, `隊長の${old}が${gone ? '隊を離れた' : '倒れた'}。${next.name}が隊を引き継ぐ`);
+}
+/** 遠征から外れた隊員(重傷で隊を去った・病院へ送られた) */
+export const leftMembers = (s: RunState): RMember[] => s.members.filter((m) => m.left);
+/**
+ * BC に下ろした重い隊員は、麓の病院へ送られて隊を離れる(S156・S162・img137「○○隊員は、麓の病院へ送られました」)。
+ * 重傷で隊を去った人は二度と参加できない。重い障害(負傷・高度障害・凍傷の重度)の人はこの遠征だけ(仮)
+ */
+function hospital(s: RunState): void {
+  for (const t of [...s.teams]) {
+    if (t.on || t.at !== s.bc) continue;
+    const send = teamMembers(s, t).filter((m) => m.out || m.inj >= 3 || m.ams >= 3 || m.fbLv >= 3);
+    for (const m of send) {
+      m.left = m.out ? 'out' : 'hospital';
+      t.members = t.members.filter((id) => id !== m.id);
+      s.asks.push({ kind: 'report', member: m.id, text: `${m.name}は、麓の病院へ送られた${m.out ? '(重傷で隊を去る)' : ''}` });
+      log(s, `${m.name}: 麓の病院へ送られた`);
+      diary(s, `${m.name} 麓の病院へ`);
+    }
+    if (!send.length) continue;
+    if (!t.members.length) {
+      // 隊がいなくなった: 持っていた物資は BC に置く
+      const bc = (s.stock[s.bc] ??= noStock());
+      for (const k of STOCK_KEYS) bc[k] += t.goods[k];
+      bc.oxy += Math.floor(t.oxyLeft / RULES.oxyMin);
+      s.teams = s.teams.filter((x) => x !== t);
+    } else leaderCheck(s, t);
+  }
+}
+
+/**
+ * 捜索(S19・S161・S228): 迷走した隊のいる地点へ行き、着いてから searchMin 分探す。見つけると相手の隊はルートに戻る。
+ * 捜索隊も同じ地点で災害に遭う(二重遭難。S120・S26 夜の救助は二次災害の危険。災害の判定は 2c のまま)
+ */
+export function orderSearch(s: RunState, teamId: string, targetId: string): R {
+  const t = team(s, teamId);
+  const u = team(s, targetId);
+  if (!t || !u || t === u) return NO('隊の指定が正しくない');
+  if (!u.lost) return NO('その隊は迷走していない');
+  return give(s, t, { kind: 'search', to: spot(s, u), label: '捜索', target: u.id, left: null });
+}
+function searchDone(s: RunState, t: Team, targetId: string): void {
+  const u = team(s, targetId);
+  t.order = null;
+  if (u && u.lost && spot(s, u) === t.at) {
+    u.lost = false;
+    log(s, `${teamName(t)}: ${teamName(u)}を見つけた`);
+    diary(s, `${teamName(t)} ${teamName(u)}を発見`);
+    report(s, t, `${teamName(u)}を見つけた。ルートに連れ戻した`);
+  } else report(s, t, `${u ? teamName(u) : '捜している隊'}が見当たらない。もうルートに戻ったようだ`);
+}
+
 // ---------------- 災害・負傷・迷走(第2期 2c。S115〜S124・S142〜S149・S160・S212。式と量はすべて仮) ----------------
 /** 隊が災害に遭う地点: 地点にいればそこ、道の途中なら近い方の端 */
 function spot(s: RunState, t: Team): string {
@@ -1979,7 +2088,8 @@ function workedFrac(s: RunState, t: Team): number {
  */
 function injury(s: RunState, m: RMember, power: number): number {
   const x = roll(s) * power + (1 - eff(m, 'dodge') / 100) * 0.3;
-  return x >= 0.85 ? 3 : x >= 0.6 ? 2 : x >= 0.3 ? 1 : 0;
+  // outInstant 以上は「重傷で隊を去る」(4 で返す。2d)
+  return x >= RULES.outInstant ? 4 : x >= 0.85 ? 3 : x >= 0.6 ? 2 : x >= 0.3 ? 1 : 0;
 }
 const LVN = ['', '軽度', '中度', '重度'];
 /**
@@ -1992,7 +2102,15 @@ const LVN = ['', '軽度', '中度', '重度'];
 function accident(s: RunState, t: Team, kind: '雪崩' | '落石' | '滑落', victims: RMember[], power: number, lostChance: number): void {
   const hurt: { m: RMember; lv: number }[] = [];
   for (const m of victims) {
-    const lv = injury(s, m, power);
+    if (m.out) continue;
+    const raw = injury(s, m, power);
+    if (raw === 4) {
+      m.inj = 3;
+      m.out = true;
+      log(s, `${m.name}: 重傷で隊を去る(${kind})`);
+      diary(s, `${m.name} 重傷(${kind})`);
+    }
+    const lv = Math.min(3, raw);
     if (lv > m.inj) {
       m.inj = lv;
       m.injRest = 0;
@@ -2003,7 +2121,7 @@ function accident(s: RunState, t: Team, kind: '雪崩' | '落石' | '滑落', vi
   }
   const lost = lostChance > 0 && roll(s) < lostChance;
   const head = kind === '雪崩' ? '雪崩に巻き込まれた!' : kind === '落石' ? `落石が${victims[0]!.name}を襲った!` : `${victims[0]!.name}${victims.length > 1 ? `たち${victims.length}人` : ''}が滑落した!`;
-  const body = hurt.length ? hurt.map(({ m, lv }) => `${m.name}が${lv === 3 ? '意識不明の重傷' : lv === 2 ? '打撲(中度の負傷)' : '擦り傷(軽い負傷)'}`).join('、') : '大事には至らなかった';
+  const body = hurt.length ? hurt.map(({ m, lv }) => `${m.name}が${m.out ? 'ひどい重傷を負い、もう登山は続けられない' : lv === 3 ? '意識不明の重傷' : lv === 2 ? '打撲(中度の負傷)' : '擦り傷(軽い負傷)'}`).join('、') : '大事には至らなかった';
   log(s, `${teamName(t)}: ${kind}(${hurt.map(({ m, lv }) => `${m.name} 負傷${LVN[lv]}`).join('・') || '被害なし'}${lost ? '・迷走' : ''})`);
   diary(s, `${teamName(t)} ${kind}${hurt.length ? `(負傷 ${hurt.length}人)` : ''}${lost ? ' 迷走' : ''}`);
   const worst = hurt.reduce((a, b) => (b.lv > a.lv ? b : a), { m: victims[0]!, lv: 0 });
@@ -2015,6 +2133,7 @@ function accident(s: RunState, t: Team, kind: '雪崩' | '落石' | '滑落', vi
   } else if (worst.lv >= 2) stopForHurt(s, t, worst.m, `${head} ${body}。指示があるまで待機する`);
   else if (worst.lv === 1 && t.order) s.asks.push({ kind: 'mild', team: t.id, member: worst.m.id, text: `${head} ${body}` });
   else report(s, t, `${head} ${body}`);
+  leaderCheck(s, t);
 }
 /** 夜・悪天候で道に迷う(S148)。命令をやめて動けなくなる */
 function lose(s: RunState, t: Team, why: string): void {
@@ -2197,6 +2316,9 @@ export function tick(s: RunState): boolean {
       else if (o.kind === 'scout' && o.left !== null) {
         o.left -= TICK;
         if (o.left <= 0) scoutDone(s, t);
+      } else if (o.kind === 'search' && o.left !== null) {
+        o.left -= TICK;
+        if (o.left <= 0) searchDone(s, t, o.target);
       } else if ((o.kind === 'camp' || o.kind === 'tent' || o.kind === 'level') && o.left !== null) {
         o.left -= TICK;
         if (o.left <= 0) jobDone(s, t);
@@ -2205,6 +2327,7 @@ export function tick(s: RunState): boolean {
     if (t.eating) t.eating = Math.max(0, t.eating - TICK);
     body(s, t, go);
   }
+  hospital(s);
   hazards(s);
   return true;
 }

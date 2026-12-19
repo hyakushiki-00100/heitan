@@ -48,6 +48,8 @@ import {
   member,
   orderAttack,
   orderJoin,
+  orderSearch,
+  leftMembers,
   summitConfirmed,
   tempAt,
   weatherNow,
@@ -100,6 +102,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   let msg = '';
   /** 合流の相手を選んでいる(S228) */
   let joining = false;
+  /** 捜索する迷走中の隊を選んでいる(S19・S228) */
+  let searching = false;
   /** 撤収の確かめ(S165) */
   let confirmWithdraw = false;
 
@@ -241,11 +245,16 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
         <button type="button" data-o="tentDel" class="${picking === 'tentDel' ? 'on' : ''}">テント撤去…</button>
         <button type="button" data-o="level" class="${picking === 'level' ? 'on' : ''}">整地工作…</button>
         <button type="button" data-o="join" class="${joining ? 'on' : ''}" ${s.teams.length > 1 ? '' : 'disabled'}>合流…</button>
+        <button type="button" data-o="search" class="${searching ? 'on' : ''}" ${s.teams.some((u) => u !== t && u.lost) ? '' : 'disabled title="迷走している隊がない"'}>捜索…</button>
         <button type="button" data-o="attack" ${summitConfirmed(s) ? '' : 'disabled title="頂上までのルートが確定していない"'}>アタック</button>
       </div>
       ${joining ? `<div class="pick"><p class="k">合流する相手の隊を選んでください。相手のいる地点へ行って1つの隊になります(道の途中の隊には合流できない)。</p><p>${s.teams
         .filter((u) => u !== t)
         .map((u) => `<button type="button" class="small" data-join="${u.id}" ${u.on ? 'disabled' : ''}>${teamName(u)}(${esc(where(u))})</button>`)
+        .join('')}</p><button type="button" class="small quiet" data-o="cancel">やめる</button></div>` : ''}
+      ${searching ? `<div class="pick"><p class="k">捜索する隊を選んでください。迷走している隊のいる地点へ行って探します。見つけると、その隊はルートに戻ります。</p><p>${s.teams
+        .filter((u) => u !== t && u.lost)
+        .map((u) => `<button type="button" class="small" data-search="${u.id}">${teamName(u)}(${esc(where(u))})</button>`)
         .join('')}</p><button type="button" class="small quiet" data-o="cancel">やめる</button></div>` : ''}
       ${picking ? pickBox() : ''}
       <h3>編成 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>
@@ -342,6 +351,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `<div class="result"><h2>作戦終了</h2>
       <p>期間 ${day(e.min)}日・登頂 ${s.summits.length}隊</p>
       <h3>登頂</h3><ul>${sums}</ul>
+      <h3>隊を離れた隊員</h3>${leftMembers(s).length ? `<ul>${leftMembers(s).map((x) => `<li>${esc(x.name)} ${x.left === 'out' ? '<span class="warn">重傷で隊を去った(二度と参加できない)</span>' : '重い障害で麓の病院へ'}</li>`).join('')}</ul>` : '<p>なし</p>'}
       <h3>山に残したゴミ</h3>${e.garbageKg ? `<p class="warn">${e.garbageKg}kg(${e.garbage.map(esc).join('・')})</p><p class="warn">ゴミを残したので、来年の協賛金が減ります。</p>` : '<p>0kg</p>'}
       <h3>余剰物資</h3><p>${e.surplusKg}kg <span class="k">(BC と隊の手元に残った物資。評価に入る)</span></p>
       <h3>作戦日誌</h3><ol class="journal">${journal}</ol></div>`;
@@ -379,7 +389,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       app.innerHTML = resultView();
       return;
     }
-    const allHome = s.teams.every((u) => !u.on && u.at === s.bc && !u.order);
+    // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(S156。扱いは仮)
+    const allHome = s.teams.every((u) => (!u.on && u.at === s.bc && !u.order) || teamMembers(s, u).every((x) => x.out));
     top.innerHTML = `<span class="clock">${clock(s)}</span><span class="wx">${weatherText()}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s ${tempAt(s, s.bc)}℃</span>
       <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
       <button type="button" data-wd="1" class="quiet" ${allHome && !s.asks.length ? '' : 'disabled title="全隊が BC に戻ってから"'}>撤収…</button>`;
@@ -418,7 +429,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search]');
     if (!el) return;
     const d = el.dataset;
     const t = team(s, sel)!;
@@ -431,6 +442,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     else if (d.wdok) {
       confirmWithdraw = false;
       act(withdraw(s));
+    } else if (d.search) {
+      searching = false;
+      act(orderSearch(s, t.id, d.search));
     } else if (d.join) {
       joining = false;
       act(orderJoin(s, t.id, d.join));
@@ -444,6 +458,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       sel = d.tm;
       picking = null;
       joining = false;
+      searching = false;
     } else if (d.pt && picking) {
       const p = picking;
       picking = null;
@@ -476,13 +491,19 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     else if (d.o) {
       const want = (d.o === 'sethome' ? 'home' : d.o in PICK_HELP && d.o !== 'carry2' ? d.o : null) as Pick | null;
       if (want) picking = picking === want || (want === 'carry' && picking === 'carry2') ? null : want;
-      if (want || d.o === 'cancel') joining = false;
+      if (want || d.o === 'cancel') joining = searching = false;
       // 数の初めの値: 持っている数(テント増設・整地)、張ってある数は地点ごとなので1、運搬は1
       if (picking === 'tentAdd' || picking === 'camp') count = Math.max(1, t.goods.tent);
       else if (picking === 'level') count = Math.max(1, t.goods.level);
       else if (picking) count = 1;
       else if (d.o === 'cancel') picking = null;
-      else if (d.o === 'join') joining = !joining;
+      else if (d.o === 'join') {
+        joining = !joining;
+        searching = false;
+      } else if (d.o === 'search') {
+        searching = !searching;
+        joining = false;
+      }
       else if (d.o === 'attack') act(orderAttack(s, t.id));
       else if (d.o === 'home') act(orderHome(s, t.id));
       else if (d.o === 'bc') act(orderBC(s, t.id));
