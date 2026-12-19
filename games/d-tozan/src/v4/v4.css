@@ -109,3 +109,7 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .grow { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
 .grow th, .grow td { padding: 3px 6px; border-bottom: 1px solid var(--line, #dde3ea); }
 .grow .up { color: var(--green, #1b8a4a); margin-left: 2px; font-weight: 700; }
+
+/* 3c まとめ・新聞の切り抜き */
+.result table.sum th { text-align: left; white-space: nowrap; padding-right: 12px; }
+.clip { margin: 8px 0; padding: 10px 14px; border-left: 4px solid var(--line); background: var(--panel); font-family: serif; }

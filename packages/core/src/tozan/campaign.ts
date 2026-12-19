@@ -5,12 +5,22 @@ import { Rng } from '../rng';
 import { type TMountain } from './map';
 import { type Member, type Plan, MONEY, ROSTER_MAX, budget, createPlan, newMember } from './plan';
 import { type Knowledge, type RunState } from './run';
+import { type Award, type Clip, type EvalYear, type Evaluation, TITLES, awardsOf, clipOf, evaluate, summaryOf, titleOf } from './record';
 
 /** 1年の記録(S243 の元になる) */
 export interface YearRecord {
   year: number;
   month: number;
+  /** 山(3c)。3b の保存には無いので upgradeCampaign で埋める */
+  mountain: string;
+  mountainName: string;
   bc: string;
+  bcName: string;
+  /** 参加した人数・登頂した人数(延べでなくその年の人数)・確定ルートの総距離・最高到達(3c。S168・S240) */
+  participants: number;
+  summitN: number;
+  routeM: number;
+  highest: number;
   days: number;
   summits: number;
   summiters: string[];
@@ -40,6 +50,10 @@ export interface Campaign {
   applicants: Member[];
   /** 次に付ける隊員の番号 */
   nextId: number;
+  /** 表彰・新聞の切り抜き・隊長の称号の移り変わり(3c。S170・S242) */
+  awards: Award[];
+  clips: Clip[];
+  titles: { year: number; name: string }[];
 }
 
 export const CAMPAIGN_RULES = {
@@ -57,8 +71,57 @@ export const CAMPAIGN_RULES = {
 
 export function newCampaign(seed: number, mountain: TMountain): Campaign {
   const p = createPlan(seed, mountain);
-  return { v: 1, year: 1, seed, roster: p.roster, sponsor: MONEY.sponsor, carry: 0, knowledge: {}, history: [], applicants: [], nextId: p.roster.length };
+  return {
+    v: 1,
+    year: 1,
+    seed,
+    roster: p.roster,
+    sponsor: MONEY.sponsor,
+    carry: 0,
+    knowledge: {},
+    history: [],
+    applicants: [],
+    nextId: p.roster.length,
+    awards: [],
+    clips: [],
+    // 隊の登録のときに最下位の称号(手本 img141〜143)
+    titles: [{ year: 1, name: TITLES[0]!.name }],
+  };
 }
+
+/** 3b の保存(表彰・称号なし)を読めるようにする */
+export function upgradeCampaign(c: Campaign): Campaign {
+  c.awards ??= [];
+  c.clips ??= [];
+  c.titles ??= [{ year: 1, name: TITLES[0]!.name }];
+  for (const h of c.history) {
+    h.mountain ??= '';
+    h.mountainName ??= '';
+    h.bcName ??= h.bc;
+    h.participants ??= h.summiters.length;
+    h.summitN ??= h.summiters.length;
+    h.routeM ??= 0;
+    h.highest ??= 0;
+  }
+  return c;
+}
+
+const evalYear = (h: YearRecord): EvalYear => ({
+  mountain: h.mountain,
+  days: h.days,
+  summits: h.summits,
+  participants: h.participants,
+  summitN: h.summitN,
+  garbageKg: h.garbageKg,
+  surplusKg: h.surplusKg,
+  out: h.out.length,
+  routeM: h.routeM,
+});
+/** 隊の評価(S168) */
+export const evaluationOf = (c: Campaign): Evaluation => evaluate(c.history.map(evalYear), c.awards.length);
+export const yearsOf = (c: Campaign): EvalYear[] => c.history.map(evalYear);
+/** その山に隊として初めて登るか(新聞の切り抜き S242) */
+export const firstSummit = (c: Campaign, mountainId: string): boolean => !c.history.some((h) => h.mountain === mountainId && h.summits > 0);
 
 /** その年の計画を作る(隊員は名簿のまま。お金は協賛金と繰越し金を入れる) */
 export function planOf(c: Campaign, mountain: TMountain): Plan {
@@ -109,10 +172,18 @@ export function closeYear(c: Campaign, plan: Plan, s: RunState): { ok: true; rec
     }
     keep.push(m);
   }
+  const sm = summaryOf(s);
   const record: YearRecord = {
     year: c.year,
     month: s.month,
+    mountain: s.mountain.id,
+    mountainName: s.mountain.name,
     bc: s.bc,
+    bcName: sm.bcName,
+    participants: s.members.length,
+    summitN: sm.summiters.length,
+    routeM: sm.routeM,
+    highest: sm.highest,
     days: Math.floor(s.ended.min / 1440) + 1,
     summits: s.summits.length,
     summiters: [...new Set(s.summits.flatMap((x) => x.members))].map((id) => byId.get(id)!.name),
@@ -124,7 +195,15 @@ export function closeYear(c: Campaign, plan: Plan, s: RunState): { ok: true; rec
     carry: plan.money.carry,
     sponsor: plan.money.sponsor,
   };
+  // 表彰と新聞の切り抜きは、この年の記録を足す前に「初めてか」を見る(S242)
+  const clip = clipOf(s, c.year, firstSummit(c, s.mountain.id));
+  if (clip) c.clips.push(clip);
+  c.awards.push(...awardsOf(s, c.year));
   c.history.push(record);
+  // 称号は評価の段階で上がる(下がらない。仮)
+  const title = titleOf(evaluationOf(c).grade);
+  const rankNow = (n: string) => TITLES.findIndex((t) => t.name === n);
+  if (rankNow(title) > rankNow(c.titles[c.titles.length - 1]!.name)) c.titles.push({ year: c.year, name: title });
   c.roster = keep;
   c.carry = Math.max(0, budget(plan).rest);
   c.sponsor = sponsorNext(s.ended.garbageKg, s.summits.length);

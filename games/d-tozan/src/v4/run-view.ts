@@ -2,6 +2,7 @@
 // キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気・天気(1f)・アタック・合流・撤収・結果(作戦日誌・ゴミ・余剰)。番号は docs/d-checklist.md。
 import { type TMountain, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
 import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
+import { summaryOf } from '../../../../packages/core/src/tozan/record';
 import {
   ANSWER_TEXT,
   RULES,
@@ -83,8 +84,8 @@ type Pick = keyof typeof PICK_HELP;
 /** 数を決める命令 */
 const NEEDS_COUNT: Pick[] = ['camp', 'tentAdd', 'tentDel', 'level', 'carry'];
 
-/** onNext: 結果の画面の「次の年へ」(第3期 3b。P9) */
-export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, onNext?: () => void): void {
+/** onNext: 結果の画面の「次の年へ」(第3期 3b。P9)。extra: 結果の画面に足す表彰など(3c。年をまたぐ記録を知っている側が作る) */
+export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, onNext?: () => void, extra?: () => string): void {
   const m: TMountain = s.mountain;
   let sel: string = s.teams[0]!.id;
   let running = false;
@@ -363,13 +364,26 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const sums = s.summits.length
       ? s.summits.map((x) => `<li>${clockAt(x.min)} ${x.members.map((id) => esc(member(s, id).name)).join('・')}</li>`).join('')
       : '<li class="k">登頂できなかった</li>';
+    const sm = summaryOf(s);
+    // S240 まとめ(手本 img116・img121〜123 の項目)
+    const summary = `<table class="sum">
+      <tr><th>山</th><td>${esc(s.mountain.name)}(${pointOf(s.mountain, s.mountain.summit).alt}m)・${s.month}月</td></tr>
+      <tr><th>期間</th><td>${day(e.min)}日</td></tr>
+      <tr><th>BC</th><td>${esc(sm.bcName)}(${sm.bcAlt}m)</td></tr>
+      <tr><th>登攀の高低差</th><td>${sm.climbM}m</td></tr>
+      <tr><th>ルートの総距離</th><td>${sm.routeM}m</td></tr>
+      <tr><th>最高到達高度</th><td>${sm.highest}m</td></tr>
+      <tr><th>結果</th><td>${sm.success ? '<b>登頂成功</b>' : '<span class="warn">登頂できず</span>'}</td></tr>
+      <tr><th>登頂隊員 ${sm.summiters.length}名</th><td>${sm.summiters.map(esc).join('・') || 'なし'}</td></tr>
+      <tr><th>参加隊員 ${sm.members.length}名</th><td>${sm.members.map(esc).join('・')}</td></tr></table>`;
     return `<div class="result"><h2>作戦終了</h2>
-      <p>期間 ${day(e.min)}日・登頂 ${s.summits.length}隊</p>
+      ${summary}
       <h3>登頂</h3><ul>${sums}</ul>
       <h3>成長の足跡</h3>${growthTable()}
       <h3>隊を離れた隊員</h3>${leftMembers(s).length ? `<ul>${leftMembers(s).map((x) => `<li>${esc(x.name)} ${x.left === 'out' ? '<span class="warn">重傷で隊を去った(二度と参加できない)</span>' : '重い障害で麓の病院へ'}</li>`).join('')}</ul>` : '<p>なし</p>'}
       <h3>山に残したゴミ</h3>${e.garbageKg ? `<p class="warn">${e.garbageKg}kg(${e.garbage.map(esc).join('・')})</p><p class="warn">ゴミを残したので、来年の協賛金が減ります。</p>` : '<p>0kg</p>'}
       <h3>余剰物資</h3><p>${e.surplusKg}kg <span class="k">(BC と隊の手元に残った物資。評価に入る)</span></p>
+      ${extra ? extra() : ''}
       <h3>作戦日誌</h3><ol class="journal">${journal}</ol>
       ${onNext ? '<div class="row"><button type="button" class="primary" data-next="1">次の年へ</button></div>' : ''}</div>`;
   }

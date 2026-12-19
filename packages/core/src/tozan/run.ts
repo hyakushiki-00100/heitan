@@ -261,6 +261,8 @@ export interface RMember extends Member {
   sleep: number;
   /** 順応が済んだと知らせたキャンプ(S110・S231) */
   accDone: string[];
+  /** この遠征で酸素を吸ったか(S242 無酸素登頂の表彰。仮: 遠征のあいだに一度でも吸えば無酸素ではない) */
+  oxyUsed: boolean;
   /** 凍傷の蓄積(隠れた値)と段階 0〜3(S114・S126〜S130) */
   fb: number;
   fbLv: number;
@@ -488,6 +490,7 @@ export function startRun(plan: Plan, seed: number, carry?: Knowledge): RunState 
       amsRest: 0,
       sleep: 99,
       accDone: [],
+      oxyUsed: false,
       fb: 0,
       fbLv: 0,
       ill: false,
@@ -1778,6 +1781,7 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
   const ms = teamMembers(s, t);
   const breathing = t.oxyLeft > 0;
   if (breathing) {
+    for (const m of ms) m.oxyUsed = true;
     t.oxyLeft = Math.max(0, t.oxyLeft - ms.length * TICK);
     if (t.oxyLeft <= 0) {
       if (t.goods.oxy > 0) s.asks.push({ kind: 'oxy', team: t.id, text: `使用中の酸素がなくなった。予備のボンベが${t.goods.oxy}本ある` });

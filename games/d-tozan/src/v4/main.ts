@@ -28,14 +28,15 @@ import {
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
 import { type RunState, startRun } from '../../../../packages/core/src/tozan/run';
-import { type Campaign, type YearRecord, closeYear, isCampaign, newCampaign, planOf, recruit, rename } from '../../../../packages/core/src/tozan/campaign';
+import { type Campaign, type YearRecord, closeYear, evaluationOf, firstSummit, isCampaign, newCampaign, planOf, recruit, rename, upgradeCampaign, yearsOf } from '../../../../packages/core/src/tozan/campaign';
+import { awardsOf, clipOf, counts, titleOf } from '../../../../packages/core/src/tozan/record';
 import { loadJson, saveJson } from '../../../../packages/platform/src/storage';
 
 const mountain = m0 as unknown as TMountain;
 const app = document.getElementById('app')!;
 const stepsNav = document.getElementById('steps')!;
 
-type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget' | 'newyear';
+type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget' | 'newyear' | 'record' | 'roster';
 const STEP_NAME: [Screen, string][] = [
   ['bc', '1 山と BC'],
   ['month', '2 時期'],
@@ -45,7 +46,7 @@ const STEP_NAME: [Screen, string][] = [
 
 /** 年をまたぐ記録(第3期 3b)。localStorage に保存する(消えても遊べる) */
 const SAVE_KEY = 'd-tozan-campaign';
-let campaign: Campaign = loadJson(SAVE_KEY, newCampaign(Date.now() % 100000, mountain), isCampaign);
+let campaign: Campaign = upgradeCampaign(loadJson(SAVE_KEY, newCampaign(Date.now() % 100000, mountain), isCampaign));
 const save = () => saveJson(SAVE_KEY, campaign);
 let plan: Plan = planOf(campaign, mountain);
 /** 1年が経ったときの記録(新年度の画面に出す) */
@@ -68,7 +69,7 @@ function go(s: Screen): void {
 }
 
 function renderSteps(): void {
-  if (screen === 'title' || screen === 'newyear') {
+  if (screen === 'title' || screen === 'newyear' || screen === 'record' || screen === 'roster') {
     stepsNav.innerHTML = '';
     return;
   }
@@ -84,7 +85,66 @@ function titleView(): string {
       ? `<button type="button" class="primary" data-go="${x.go}">${x.label}</button>`
       : `<button type="button" disabled>${x.label}<small>${x.later}</small></button>`,
   ).join('');
-  return `<p class="k">${campaign.year}年目・登録 ${campaign.roster.length}人</p><div class="menu">${bs}</div>`;
+  const ev = evaluationOf(campaign);
+  return `<p class="k">${campaign.year}年目・登録 ${campaign.roster.length}人・隊の評価 ${ev.grade}/15・${esc(titleOf(ev.grade))}</p><div class="menu">${bs}</div>`;
+}
+
+const back = '<div class="row"><button type="button" data-go="title">もどる</button></div>';
+
+/** 登山隊の記録(S168・S170・S243。手本 img138〜144 の項目。見た目は自作) */
+function recordView(): string {
+  const c = campaign;
+  const ev = evaluationOf(c);
+  const cnt = counts(yearsOf(c), c.roster.length)
+    .map((x) => `<tr><th>${x.label}</th><td class="num">${x.n}</td></tr>`)
+    .join('');
+  const items = ev.items.length
+    ? `<table><tr><th>項目</th><th class="num">値</th><th class="num">点</th></tr>${ev.items.map((x) => `<tr><td>${x.name}</td><td class="num">${esc(x.value)}</td><td class="num ${x.pt < 0 ? 'warn' : ''}">${x.pt}</td></tr>`).join('')}<tr><th>合計</th><td></td><th class="num">${ev.total}</th></tr></table>`
+    : '<p class="k">まだ作戦をしていない</p>';
+  const hist = c.history.length
+    ? `<div class="scroll"><table><tr><th>年</th><th>山・BC</th><th class="num">日数</th><th>結果</th><th class="num">登頂</th><th class="num">ゴミ</th><th class="num">余剰</th></tr>${c.history
+        .map(
+          (h) =>
+            `<tr><td>${h.year}年目 ${h.month}月</td><td>${esc(h.mountainName)} ${esc(h.bcName)}</td><td class="num">${h.days}</td><td>${h.summits ? '登頂' : '<span class="warn">失敗</span>'}</td><td class="num">${h.summitN}/${h.participants}</td><td class="num">${h.garbageKg}kg</td><td class="num">${h.surplusKg}kg</td></tr>`,
+        )
+        .join('')}</table></div>`
+    : '<p class="k">なし</p>';
+  const aw = c.awards.length ? `<ul>${c.awards.map((a) => `<li>${a.year}年目 ${a.who ? esc(a.who) : '隊'}: ${esc(a.name)}</li>`).join('')}</ul>` : '<p class="k">なし</p>';
+  const clips = c.clips.length ? c.clips.map((x) => `<blockquote class="clip"><small>${x.year}年目 ${x.month}月</small><br>${esc(x.text)}</blockquote>`).join('') : '<p class="k">なし</p>';
+  const titles = `<ul>${c.titles.map((t) => `<li>${t.year}年目 ${esc(t.name)}</li>`).join('')}</ul>`;
+  return `<h2>登山隊の記録</h2>
+    <div class="cols"><div class="box"><table>${cnt}</table></div>
+    <div class="box"><p>隊の評価 <span class="big">${ev.grade}</span> / 15 <span class="k">(点の付け方は仮)</span></p>${items}</div></div>
+    <h3>登攀記録</h3>${hist}
+    <h3>獲得した表彰</h3>${aw}
+    <h3>新聞の切り抜き</h3>${clips}
+    <h3>隊長の経歴(称号)</h3>${titles}
+    ${back}`;
+}
+
+/** 隊員の編集(タイトルの「隊員の編集」。名前を変える S15) */
+function rosterView(): string {
+  const head = `<tr><th>名前</th><th class="num">年齢</th><th class="num">年目</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th><th>ランク</th><th></th></tr>`;
+  const rows = campaign.roster
+    .map(
+      (mb) => `<tr><td>${esc(mb.name)}</td><td class="num">${mb.age}</td><td class="num">${mb.years}</td>${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.exp}</td><td>${rankOf(mb)}</td>
+        <td><button type="button" class="small quiet" data-rename="${mb.id}">名前</button></td></tr>`,
+    )
+    .join('');
+  const aw = (id: string) => campaign.awards.filter((a) => a.id === id).length;
+  const badges = campaign.roster.filter((mb) => aw(mb.id)).map((mb) => `<li>${esc(mb.name)}: ${campaign.awards.filter((a) => a.id === mb.id).map((a) => esc(a.name)).join('・')}</li>`).join('');
+  return `<h2>隊員の編集</h2><p class="k">登録 ${campaign.roster.length}/${ROSTER_MAX} 人</p>
+    <div class="scroll"><table>${head}${rows}</table></div>
+    <h3>隊員の表彰</h3>${badges ? `<ul>${badges}</ul>` : '<p class="k">なし</p>'}
+    ${back}`;
+}
+
+/** 結果の画面に足す表彰(S242。手本 img132〜136)。closeYear で記録するものと同じ */
+function resultAwards(s: RunState): string {
+  const aw = awardsOf(s, campaign.year);
+  const clip = clipOf(s, campaign.year, firstSummit(campaign, s.mountain.id));
+  const list = aw.length ? `<ul>${aw.map((a) => `<li>${a.who ? esc(a.who) : '<b>隊</b>'}: ${esc(a.name)}</li>`).join('')}</ul>` : '<p class="k">なし</p>';
+  return `<h3>表彰</h3>${list}${clip ? `<h3>新聞</h3><blockquote class="clip">${esc(clip.text)}</blockquote>` : ''}`;
 }
 
 /** P9・S15 新年度: 去年の結果(引退・隊を去った人・協賛金・繰越し金)と隊員募集 */
@@ -104,7 +164,8 @@ function newYearView(): string {
       <tr><th>重傷で隊を去った</th><td>${names(r.out)}</td></tr>
       <tr><th>引退した</th><td>${names(r.retired)}</td></tr>
       <tr><th>今年の協賛金</th><td class="num">${yen(campaign.sponsor)}</td></tr>
-      <tr><th>繰越し金</th><td class="num">${yen(campaign.carry)}</td></tr></table>` : ''}
+      <tr><th>繰越し金</th><td class="num">${yen(campaign.carry)}</td></tr>
+      <tr><th>隊の評価</th><td>${evaluationOf(campaign).grade}/15・${esc(campaign.titles[campaign.titles.length - 1]!.name)}${campaign.titles[campaign.titles.length - 1]!.year === r.year ? ' <b>(称号が上がった)</b>' : ''}</td></tr></table>` : ''}
     <h3>隊員募集</h3><p class="k">登録 ${campaign.roster.length}/${ROSTER_MAX} 人。応募 ${campaign.applicants.length}人。</p>
     <div class="scroll"><table>${head}${rows}</table></div>
     <div class="row"><button type="button" class="primary" data-go="bc">登山計画へ</button></div>`;
@@ -240,7 +301,7 @@ function budgetView(): string {
 
 function render(): void {
   renderSteps();
-  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, newyear: newYearView };
+  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, newyear: newYearView, record: recordView, roster: rosterView };
   app.innerHTML = v[screen]();
 }
 
@@ -302,7 +363,7 @@ document.addEventListener('click', (e) => {
       stepsNav.innerHTML = '';
       {
         const s = startRun(plan, Date.now() % 100000, campaign.knowledge[mountain.id]);
-        startOperation(s, app, stepsNav, () => nextYear(s));
+        startOperation(s, app, stepsNav, () => nextYear(s), () => resultAwards(s));
       }
       return;
     case 'reset':
