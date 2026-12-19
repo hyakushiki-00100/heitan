@@ -27,13 +27,15 @@ import {
   startProblems, rankOf } from '../../../../packages/core/src/tozan/plan';
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
-import { startRun } from '../../../../packages/core/src/tozan/run';
+import { type RunState, startRun } from '../../../../packages/core/src/tozan/run';
+import { type Campaign, type YearRecord, closeYear, isCampaign, newCampaign, planOf, recruit, rename } from '../../../../packages/core/src/tozan/campaign';
+import { loadJson, saveJson } from '../../../../packages/platform/src/storage';
 
 const mountain = m0 as unknown as TMountain;
 const app = document.getElementById('app')!;
 const stepsNav = document.getElementById('steps')!;
 
-type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget';
+type Screen = 'title' | 'bc' | 'month' | 'party' | 'budget' | 'newyear';
 const STEP_NAME: [Screen, string][] = [
   ['bc', '1 山と BC'],
   ['month', '2 時期'],
@@ -41,7 +43,13 @@ const STEP_NAME: [Screen, string][] = [
   ['budget', '4 予算'],
 ];
 
-let plan: Plan = createPlan(Date.now() % 100000, mountain);
+/** 年をまたぐ記録(第3期 3b)。localStorage に保存する(消えても遊べる) */
+const SAVE_KEY = 'd-tozan-campaign';
+let campaign: Campaign = loadJson(SAVE_KEY, newCampaign(Date.now() % 100000, mountain), isCampaign);
+const save = () => saveJson(SAVE_KEY, campaign);
+let plan: Plan = planOf(campaign, mountain);
+/** 1年が経ったときの記録(新年度の画面に出す) */
+let lastYear: YearRecord | null = null;
 let screen: Screen = 'title';
 let msg = '';
 /** 作戦が始まったら、計画の画面のクリックは受けない */
@@ -60,7 +68,7 @@ function go(s: Screen): void {
 }
 
 function renderSteps(): void {
-  if (screen === 'title') {
+  if (screen === 'title' || screen === 'newyear') {
     stepsNav.innerHTML = '';
     return;
   }
@@ -76,7 +84,40 @@ function titleView(): string {
       ? `<button type="button" class="primary" data-go="${x.go}">${x.label}</button>`
       : `<button type="button" disabled>${x.label}<small>${x.later}</small></button>`,
   ).join('');
-  return `<div class="menu">${bs}</div>`;
+  return `<p class="k">${campaign.year}年目・登録 ${campaign.roster.length}人</p><div class="menu">${bs}</div>`;
+}
+
+/** P9・S15 新年度: 去年の結果(引退・隊を去った人・協賛金・繰越し金)と隊員募集 */
+function newYearView(): string {
+  const r = lastYear;
+  const names = (xs: string[]) => (xs.length ? xs.map(esc).join('・') : 'なし');
+  const head = `<tr><th>名前</th><th class="num">年齢</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th>ランク</th><th></th></tr>`;
+  const rows = campaign.applicants
+    .map(
+      (mb) => `<tr><td>${esc(mb.name)}</td><td class="num">${mb.age}</td>${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td>${rankOf(mb)}</td>
+        <td><button type="button" class="small" data-hire="${mb.id}" ${campaign.roster.length >= ROSTER_MAX ? 'disabled' : ''}>雇う</button> <button type="button" class="small quiet" data-rename="${mb.id}">名前</button></td></tr>`,
+    )
+    .join('');
+  return `<h2>${campaign.year}年目(新年度)</h2>
+    ${r ? `<table><tr><th>去年の登頂</th><td>${r.summits}隊(${names(r.summiters)})</td></tr>
+      <tr><th>山に残したゴミ</th><td>${r.garbageKg}kg</td></tr>
+      <tr><th>重傷で隊を去った</th><td>${names(r.out)}</td></tr>
+      <tr><th>引退した</th><td>${names(r.retired)}</td></tr>
+      <tr><th>今年の協賛金</th><td class="num">${yen(campaign.sponsor)}</td></tr>
+      <tr><th>繰越し金</th><td class="num">${yen(campaign.carry)}</td></tr></table>` : ''}
+    <h3>隊員募集</h3><p class="k">登録 ${campaign.roster.length}/${ROSTER_MAX} 人。応募 ${campaign.applicants.length}人。</p>
+    <div class="scroll"><table>${head}${rows}</table></div>
+    <div class="row"><button type="button" class="primary" data-go="bc">登山計画へ</button></div>`;
+}
+
+/** 撤収のあと「次の年へ」(P9) */
+function nextYear(s: RunState): void {
+  const r = closeYear(campaign, plan, s);
+  lastYear = r.ok ? r.record : null;
+  save();
+  plan = planOf(campaign, mountain);
+  started = false;
+  go('newyear');
 }
 
 /** 計画の地図: BC と、作戦アドバイスのルート(主な地点を結んだ線)だけを出す。細かい道は探査で分かる */
@@ -146,12 +187,12 @@ function monthView(): string {
 
 /** P4 計画3: 隊員 */
 function partyView(): string {
-  const head = `<tr><th>参加</th><th>名前</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th><th>ランク</th></tr>`;
+  const head = `<tr><th>参加</th><th>名前</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th><th>ランク</th><th class="num">年齢</th><th class="num">年目</th></tr>`;
   const rows = plan.roster
     .map((mb) => {
       const on = plan.party.includes(mb.id);
       return `<tr><td><input type="checkbox" data-join="${mb.id}" ${on ? 'checked' : ''} aria-label="${esc(mb.name)}を連れて行く"></td><td>${esc(mb.name)}</td>
-        ${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.highest ? `${mb.highest}m` : '—'}</td><td>${rankOf(mb)}</td></tr>`;
+        ${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.highest ? `${mb.highest}m` : '—'}</td><td>${rankOf(mb)}</td><td class="num">${mb.age}</td><td class="num">${mb.years}</td></tr>`;
     })
     .join('');
   return `<h2>隊員</h2>
@@ -199,7 +240,7 @@ function budgetView(): string {
 
 function render(): void {
   renderSteps();
-  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView };
+  const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, newyear: newYearView };
   app.innerHTML = v[screen]();
 }
 
@@ -211,10 +252,28 @@ function buyBy(k: Item, n: number): void {
 
 document.addEventListener('click', (e) => {
   if (started) return;
-  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-month],[data-act],[data-buy]');
+  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-month],[data-act],[data-buy],[data-hire],[data-rename]');
   if (!t) return;
   const d = t.dataset;
   if (d.go) return go(d.go as Screen);
+  if (d.hire) {
+    const r = recruit(campaign, d.hire);
+    msg = r.ok ? '' : r.why;
+    if (r.ok) {
+      save();
+      plan = planOf(campaign, mountain);
+    } else alert(r.why);
+    return render();
+  }
+  if (d.rename) {
+    const name = prompt('新しい名前(1〜8文字)');
+    if (name !== null) {
+      const r = rename(campaign, d.rename, name);
+      if (!r.ok) alert(r.why);
+      else save();
+    }
+    return render();
+  }
   if (d.bc) {
     chooseBC(plan, d.bc);
     return render();
@@ -241,10 +300,13 @@ document.addEventListener('click', (e) => {
       // 作戦へ(P6)。計画の画面の操作は止める
       started = true;
       stepsNav.innerHTML = '';
-      startOperation(startRun(plan, Date.now() % 100000), app, stepsNav);
+      {
+        const s = startRun(plan, Date.now() % 100000, campaign.knowledge[mountain.id]);
+        startOperation(s, app, stepsNav, () => nextYear(s));
+      }
       return;
     case 'reset':
-      plan = createPlan(Date.now() % 100000, mountain);
+      plan = planOf(campaign, mountain);
       return go('title');
   }
 });

@@ -83,7 +83,8 @@ type Pick = keyof typeof PICK_HELP;
 /** 数を決める命令 */
 const NEEDS_COUNT: Pick[] = ['camp', 'tentAdd', 'tentDel', 'level', 'carry'];
 
-export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement): void {
+/** onNext: 結果の画面の「次の年へ」(第3期 3b。P9) */
+export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, onNext?: () => void): void {
   const m: TMountain = s.mountain;
   let sel: string = s.teams[0]!.id;
   let running = false;
@@ -369,7 +370,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
       <h3>隊を離れた隊員</h3>${leftMembers(s).length ? `<ul>${leftMembers(s).map((x) => `<li>${esc(x.name)} ${x.left === 'out' ? '<span class="warn">重傷で隊を去った(二度と参加できない)</span>' : '重い障害で麓の病院へ'}</li>`).join('')}</ul>` : '<p>なし</p>'}
       <h3>山に残したゴミ</h3>${e.garbageKg ? `<p class="warn">${e.garbageKg}kg(${e.garbage.map(esc).join('・')})</p><p class="warn">ゴミを残したので、来年の協賛金が減ります。</p>` : '<p>0kg</p>'}
       <h3>余剰物資</h3><p>${e.surplusKg}kg <span class="k">(BC と隊の手元に残った物資。評価に入る)</span></p>
-      <h3>作戦日誌</h3><ol class="journal">${journal}</ol></div>`;
+      <h3>作戦日誌</h3><ol class="journal">${journal}</ol>
+      ${onNext ? '<div class="row"><button type="button" class="primary" data-next="1">次の年へ</button></div>' : ''}</div>`;
   }
 
   // ---------- 連絡(S23・S25・S26・S33・S34・S49・S74) ----------
@@ -444,9 +446,14 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next]');
     if (!el) return;
     const d = el.dataset;
+    if (d.next && s.ended && onNext) {
+      app.onclick = top.onclick = null;
+      onNext();
+      return;
+    }
     const t = team(s, sel)!;
     msg = '';
     if (d.oxy !== undefined) act(d.oxy === '1' ? useOxygen(s, t.id, 1) : stopOxygen(s, t.id));

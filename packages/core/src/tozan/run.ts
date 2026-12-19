@@ -462,7 +462,12 @@ export function windAt(s: RunState, point: string): number {
 
 // ---------------- 始める ----------------
 /** 計画から作戦を始める。全員が1つの隊で BC にいる(S17。ユーザー確認)。物資は BC に置いてある */
-export function startRun(plan: Plan, seed: number): RunState {
+/** 前の年までに分かった道(S183・第3期 3b。開いたルートの情報が翌年に残る) */
+export interface Knowledge {
+  known: string[];
+  roads: Road[];
+}
+export function startRun(plan: Plan, seed: number, carry?: Knowledge): RunState {
   const probs = startProblems(plan);
   if (probs.length) throw new Error(`出発できない: ${probs.join('・')}`);
   const bc = plan.bc!;
@@ -548,6 +553,11 @@ export function startRun(plan: Plan, seed: number): RunState {
     ended: null,
     before: Object.fromEntries(members.map((m) => [m.id, { stats: { ...m.stats }, exp: m.exp }])),
   };
+  // 前の年までに見つけた道・確定した道は、最初から分かっている(S183。工作は持ち越さない。仮)
+  if (carry) {
+    s.known = [...carry.known];
+    s.roads = carry.roads.map((r) => ({ ...r, links: [...r.links] }));
+  }
   // 天気(S100・S107。作り方は仮)。シーズンより長めに作っておく
   s.weather = makeWeather(seed, s.month, 150);
   s.windDay = s.weather.map((w) => w.wind);

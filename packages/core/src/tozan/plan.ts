@@ -49,6 +49,9 @@ export interface Member {
   highest: number;
   /** 高所経験値(pt。手本の成長の足跡に「高所経験値 3707→4149」。高い所にいた時間で溜まる。溜まり方は仮。第3期 3a) */
   exp: number;
+  /** 年齢と、隊に入って何年目か(手本の個人画面「N年目・年齢」。第3期 3b。50歳前後で引退 S202) */
+  age: number;
+  years: number;
 }
 
 // ---------------- 成長とランク(第3期 3a。S13・S14・S241) ----------------
@@ -88,6 +91,9 @@ export function newMember(rng: Rng, i: number): Member {
     stats: { life: r(), stamina: r(), carry: r(), scout: r(), climb: r(), wall: r(), dodge: r(), lead: r() },
     highest: 0,
     exp: 0,
+    // 年齢は乱数を使わずに決める(既存の隊員の能力の出方を変えないため)。22〜37歳(仮)
+    age: 22 + ((i * 7) % 16),
+    years: 0,
   };
 }
 
