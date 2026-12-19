@@ -24,8 +24,7 @@ import {
   joinAll,
   setBuy,
   setJoin,
-  startProblems,
-} from '../../../../packages/core/src/tozan/plan';
+  startProblems, rankOf } from '../../../../packages/core/src/tozan/plan';
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
 import { startRun } from '../../../../packages/core/src/tozan/run';
@@ -147,12 +146,12 @@ function monthView(): string {
 
 /** P4 計画3: 隊員 */
 function partyView(): string {
-  const head = `<tr><th>参加</th><th>名前</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th></tr>`;
+  const head = `<tr><th>参加</th><th>名前</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th><th>ランク</th></tr>`;
   const rows = plan.roster
     .map((mb) => {
       const on = plan.party.includes(mb.id);
       return `<tr><td><input type="checkbox" data-join="${mb.id}" ${on ? 'checked' : ''} aria-label="${esc(mb.name)}を連れて行く"></td><td>${esc(mb.name)}</td>
-        ${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.highest ? `${mb.highest}m` : '—'}</td></tr>`;
+        ${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.highest ? `${mb.highest}m` : '—'}</td><td>${rankOf(mb)}</td></tr>`;
     })
     .join('');
   return `<h2>隊員</h2>

@@ -47,7 +47,24 @@ export interface Member {
   stats: Record<Stat, number>;
   /** 高所の経験: これまでに行った最も高い標高(m)。S8「ほかに高所の経験」。中身の意味は仮 */
   highest: number;
+  /** 高所経験値(pt。手本の成長の足跡に「高所経験値 3707→4149」。高い所にいた時間で溜まる。溜まり方は仮。第3期 3a) */
+  exp: number;
 }
+
+// ---------------- 成長とランク(第3期 3a。S13・S14・S241) ----------------
+/** ランク(手本の画面に D・C・B・A・AA・S・SS・SSS が出ている。並びと決まり方はわからない。仮) */
+export const RANKS = ['D', 'C', 'B', 'A', 'AA', 'S', 'SS', 'SSS'] as const;
+export type Rank = (typeof RANKS)[number];
+/** ランクの境目(8つの能力の平均 + 高所経験値 ÷ 200 で決める。仮) */
+export const RANK_AT = [0, 35, 45, 55, 63, 71, 79, 87];
+export function rankOf(m: Member): Rank {
+  const score = STATS.reduce((a, k) => a + m.stats[k], 0) / STATS.length + m.exp / 200;
+  let i = 0;
+  while (i + 1 < RANKS.length && score >= RANK_AT[i + 1]!) i++;
+  return RANKS[i]!;
+}
+/** 能力の上限(S13。手本どおり) */
+export const STAT_MAX = 99;
 /** 登録できる隊員の上限(P4。ユーザーの記憶「多分36」) */
 export const ROSTER_MAX = 36;
 /** 山に連れて行ける隊員の上限(P4。ユーザーの記憶「多分24」) */
@@ -70,6 +87,7 @@ export function newMember(rng: Rng, i: number): Member {
     name: NAMES[i % NAMES.length]!,
     stats: { life: r(), stamina: r(), carry: r(), scout: r(), climb: r(), wall: r(), dodge: r(), lead: r() },
     highest: 0,
+    exp: 0,
   };
 }
 

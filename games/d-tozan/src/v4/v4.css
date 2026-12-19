@@ -103,3 +103,9 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .ill1 { background: #fff3c4; color: #6b5200; }
 .ill2 { background: #ffd8b0; color: #7a3300; }
 .ill3 { background: #c62828; color: #fff; }
+
+/* 成長の足跡(S241) */
+.result .scroll { overflow-x: auto; max-width: 100%; }
+.grow { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.grow th, .grow td { padding: 3px 6px; border-bottom: 1px solid var(--line, #dde3ea); }
+.grow .up { color: var(--green, #1b8a4a); margin-left: 2px; font-weight: 700; }

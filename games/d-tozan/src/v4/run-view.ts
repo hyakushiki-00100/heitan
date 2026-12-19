@@ -1,7 +1,7 @@
 // D 登山(作り直し)の作戦の画面(第1期 1c〜1e): 時計・地図・隊の窓・編成・命令・無線の連絡・探査・確定・工作・地点の窓・
 // キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気・天気(1f)・アタック・合流・撤収・結果(作戦日誌・ゴミ・余剰)。番号は docs/d-checklist.md。
 import { type TMountain, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
-import { ITEM, ITEMS, type Item, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
+import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
 import {
   ANSWER_TEXT,
   RULES,
@@ -340,6 +340,20 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
   }
 
   // ---------- 結果(S165〜S170・S239・P8) ----------
+  /** 成長の足跡(S241): 隊員ごとに能力の前→後・高所経験値・ランク(上がると↑) */
+  function growthTable(): string {
+    const g = s.ended!.growth;
+    if (!g.length) return '<p>なし</p>';
+    const head = `<tr><th>隊員</th><th>ランク</th>${STATS.map((k) => `<th class="num">${STAT_NAME[k]}</th>`).join('')}<th class="num">高所経験</th></tr>`;
+    const rows = g
+      .map((x) => {
+        const up = RANKS.indexOf(x.rankAfter) > RANKS.indexOf(x.rankBefore);
+        const cell = (a: number, b: number) => `<td class="num">${b}${b > a ? `<small class="up">+${b - a}</small>` : ''}</td>`;
+        return `<tr><td>${esc(member(s, x.id).name)}</td><td>${x.rankAfter}${up ? '<small class="up">↑</small>' : ''}</td>${STATS.map((k) => cell(x.before[k], x.after[k])).join('')}${cell(x.expBefore, x.expAfter)}</tr>`;
+      })
+      .join('');
+    return `<div class="scroll"><table class="grow">${head}${rows}</table></div>`;
+  }
   function resultView(): string {
     const e = s.ended!;
     const days = new Map<number, string[]>();
@@ -351,6 +365,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement):
     return `<div class="result"><h2>作戦終了</h2>
       <p>期間 ${day(e.min)}日・登頂 ${s.summits.length}隊</p>
       <h3>登頂</h3><ul>${sums}</ul>
+      <h3>成長の足跡</h3>${growthTable()}
       <h3>隊を離れた隊員</h3>${leftMembers(s).length ? `<ul>${leftMembers(s).map((x) => `<li>${esc(x.name)} ${x.left === 'out' ? '<span class="warn">重傷で隊を去った(二度と参加できない)</span>' : '重い障害で麓の病院へ'}</li>`).join('')}</ul>` : '<p>なし</p>'}
       <h3>山に残したゴミ</h3>${e.garbageKg ? `<p class="warn">${e.garbageKg}kg(${e.garbage.map(esc).join('・')})</p><p class="warn">ゴミを残したので、来年の協賛金が減ります。</p>` : '<p>0kg</p>'}
       <h3>余剰物資</h3><p>${e.surplusKg}kg <span class="k">(BC と隊の手元に残った物資。評価に入る)</span></p>

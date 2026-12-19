@@ -4,7 +4,7 @@
 import { Rng } from '../rng';
 import { type TLink, type TMountain, type Terrain, TERRAIN, isStop, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf, roadsFrom } from './map';
 import { MONTH_TEMP, MORNING_TEXT, SNOWY, WEATHER_RULES, type Weather, makeWeather } from './weather';
-import { ITEM, ITEMS, type Goods, type Item, type Member, type Plan, type Stat, MEALS_PER_PACK, TENT_PEOPLE, noGoods, startProblems } from './plan';
+import { ITEM, ITEMS, type Goods, type Item, type Member, type Plan, type Rank, type Stat, MEALS_PER_PACK, STATS, STAT_MAX, TENT_PEOPLE, noGoods, rankOf, startProblems } from './plan';
 
 // ---------------- 時刻(S22・S23・S24・S26・S28) ----------------
 /** 1刻み(分) */
@@ -213,6 +213,15 @@ export const RULES = {
   outInstant: 1.05,
   /** 捜索: 迷走した隊のいる地点に着いてから見つけるまでの時間(分) */
   searchMin: 60,
+  // ---- 3a: 成長(S13・S14・S187・S241。量はすべて仮) ----
+  /** 能力の伸び = 切り捨て(√練習量 × growRate)、1回の遠征で growMax まで(手本は1回で +2〜+9 程度) */
+  growRate: 1,
+  growMax: 9,
+  /** アタックの練習量の倍率(S187「頂上近くからの連続アタックで育てる」) */
+  attackPractice: 2,
+  /** 高所経験値: 標高 expFrom m より上に1時間いると、(標高 − expFrom)÷ 1000 × expRate 溜まる */
+  expFrom: 4000,
+  expRate: 1,
 };
 
 /** 壁を進むのに要る隊の登壁(いちばん高い1人。S49)。足りないと「どうしても進めません」。境目は仮(氷雪壁は岩壁より登りやすい) */
@@ -270,6 +279,8 @@ export interface RMember extends Member {
   out: boolean;
   /** 遠征から外れた: 'out' 重傷で隊を去った/'hospital' 重い障害で麓の病院へ送られた(この遠征だけ。仮) */
   left?: 'out' | 'hospital';
+  /** この遠征でやった仕事(能力ごとの練習量。時間で数える。撤収のあと能力の伸びになる。S13。第3期 3a) */
+  work: Record<Stat, number>;
   /** 疲労・衰弱・昏睡を知らせたか(状態に入ったときに一度だけ) */
   told: { tired?: boolean; weak?: boolean; coma?: boolean };
 }
@@ -400,7 +411,9 @@ export interface RunState {
   /** BC に最初から張ってあったテントの数(余剰に数えない) */
   bcFree: number;
   /** 撤収して作戦を終えた(S165・S166・S229・P7) */
-  ended: { min: number; garbageKg: number; garbage: string[]; surplusKg: number } | null;
+  ended: { min: number; garbageKg: number; garbage: string[]; surplusKg: number; growth: Growth[] } | null;
+  /** 出発したときの能力と高所経験値(成長の足跡の「前」。S241) */
+  before: Record<string, { stats: Record<Stat, number>; exp: number }>;
   log: { min: number; text: string }[];
 }
 
@@ -478,6 +491,7 @@ export function startRun(plan: Plan, seed: number): RunState {
       inj: 0,
       injRest: 0,
       out: false,
+      work: { life: 0, stamina: 0, carry: 0, scout: 0, climb: 0, wall: 0, dodge: 0, lead: 0 },
       told: {},
     }));
   const leader = members.reduce((a, b) => (b.stats.lead > a.stats.lead ? b : a)).id;
@@ -532,6 +546,7 @@ export function startRun(plan: Plan, seed: number): RunState {
     summits: [],
     bcFree: Math.ceil(members.length / TENT_PEOPLE),
     ended: null,
+    before: Object.fromEntries(members.map((m) => [m.id, { stats: { ...m.stats }, exp: m.exp }])),
   };
   // 天気(S100・S107。作り方は仮)。シーズンより長めに作っておく
   s.weather = makeWeather(seed, s.month, 150);
@@ -940,7 +955,8 @@ export function withdraw(s: RunState): R {
   const surplusKg = stockKg(left);
   diary(s, 'BC撤去');
   diary(s, '作戦終了');
-  s.ended = { min: s.min, garbageKg, garbage, surplusKg };
+  const growth = grow(s);
+  s.ended = { min: s.min, garbageKg, garbage, surplusKg, growth };
   log(s, `撤収した。ゴミ ${garbageKg}kg・余剰物資 ${surplusKg}kg`);
   return OK;
 }
@@ -1994,6 +2010,80 @@ function omen(s: RunState, now: number): void {
   }
 }
 
+// ---------------- 成長(第3期 3a。S13・S14・S187・S241。量はすべて仮) ----------------
+/** 成長の足跡の1人分(S241。手本の画面: 能力8つの前→後・高所経験値・ランク) */
+export interface Growth {
+  id: string;
+  before: Record<Stat, number>;
+  after: Record<Stat, number>;
+  expBefore: number;
+  expAfter: number;
+  rankBefore: Rank;
+  rankAfter: Rank;
+}
+/**
+ * 仕事の練習量を溜める(S13「やった仕事の能力が伸びる」。どの仕事がどの能力に効くかは手本の説明からの推測):
+ * - 歩く: 持久・体力。荷を背負うほど運搬。壁は登壁、それ以外は登攀
+ * - 工作: 登攀セットは登攀、登壁セットは登壁(2倍)
+ * - 探査: 探査(2倍)。キャンプ設営・テント・整地: 体力・運搬
+ * - 雪崩・落石の危ない地点にいる: 回避。隊長として隊を動かす: 統率
+ * - アタックは練習量 2倍(S187)
+ * 高所経験値は、高い所にいた時間で溜まる(高度順応の経験。§0.1)
+ */
+function practice(s: RunState, t: Team, go: boolean): void {
+  const h = TICK / 60;
+  const ms = teamMembers(s, t).filter((m) => !isDown(m));
+  const alt = altOf(s, t);
+  for (const m of teamMembers(s, t)) if (!m.out && alt > RULES.expFrom) m.exp += ((alt - RULES.expFrom) / 1000) * RULES.expRate * h;
+  const P = spot(s, t);
+  const pp = pointOf(s.mountain, P);
+  const danger = 1 - Math.min(pp.av, pp.rock) / 100;
+  for (const m of ms) if (danger > 0) m.work.dodge += 2 * danger * h;
+  const o = t.order;
+  if (!go || !o) return;
+  const add = (k: Stat, v: number) => {
+    for (const m of ms) m.work[k] += v * h * (o.kind === 'attack' ? RULES.attackPractice : 1);
+  };
+  if (t.members.length > 1 && !isDown(member(s, t.leader))) member(s, t.leader).work.lead += h;
+  if (o.kind === 'work' && o.working) {
+    const L = t.on ? linkOf(s, t.on.from, t.on.to) : null;
+    const kit = L ? TERRAIN[linkTerrain(s.mountain, L, t.on!.from)].kit : 'rope';
+    add(kit === 'wall' ? 'wall' : 'climb', 2);
+    add('stamina', 1);
+  } else if (o.kind === 'scout' && o.left !== null) add('scout', 2);
+  else if ((o.kind === 'camp' || o.kind === 'tent' || o.kind === 'level') && o.left !== null) {
+    add('life', 1);
+    add('carry', 0.5);
+  } else if (t.on) {
+    const ab = teamAbility(s, t);
+    const wall = TERRAIN[linkTerrain(s.mountain, linkOf(s, t.on.from, t.on.to), t.on.from)].cls === '壁';
+    add('stamina', 1);
+    add('life', 0.5);
+    add('carry', 1.5 * Math.min(1, ab.load / Math.max(1, ab.cap)));
+    add(wall ? 'wall' : 'climb', 1);
+  }
+}
+/**
+ * 撤収のあと、能力が伸びる(S13・S241・P9)。伸び = 切り捨て(√練習量)、1回で9まで、上限99。
+ * 重傷で隊を去った人は伸びない(二度と参加できない)。病院へ送られた人は、それまでの分だけ伸びる(仮)
+ */
+function grow(s: RunState): Growth[] {
+  const out: Growth[] = [];
+  for (const m of s.members) {
+    if (m.left === 'out' || m.out) continue;
+    const b = s.before[m.id] ?? { stats: { ...m.stats }, exp: m.exp };
+    const before = { ...b.stats };
+    const rankBefore = rankOf({ ...m, stats: before, exp: b.exp });
+    for (const k of STATS) {
+      const g = Math.min(RULES.growMax, Math.floor(Math.sqrt(m.work[k]) * RULES.growRate));
+      m.stats[k] = Math.min(STAT_MAX, before[k] + g);
+    }
+    m.exp = Math.round(m.exp);
+    out.push({ id: m.id, before, after: { ...m.stats }, expBefore: Math.round(b.exp), expAfter: m.exp, rankBefore, rankAfter: rankOf(m) });
+  }
+  return out;
+}
+
 // ---------------- 救助・病院・隊長交代(第2期 2d。S155〜S156・S161〜S163・S233。量は仮) ----------------
 /** 重傷で隊を去る(死亡の置き換え。S155・S163)。意識がなく運ばれる。動いていれば止めて下ろし方を聞く */
 function goOut(s: RunState, t: Team, m: RMember, cause: string): void {
@@ -2326,6 +2416,7 @@ export function tick(s: RunState): boolean {
     }
     if (t.eating) t.eating = Math.max(0, t.eating - TICK);
     body(s, t, go);
+    practice(s, t, go);
   }
   hospital(s);
   hazards(s);
