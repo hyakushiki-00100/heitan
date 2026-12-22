@@ -882,6 +882,28 @@ export function confirmRoad(s: RunState, id: string): R {
   return OK;
 }
 const confirmedLinks = (s: RunState): Set<string> => new Set(s.roads.filter((r) => r.confirmed).flatMap((r) => r.links));
+/**
+ * 工作の残り(S72・S73 の画面の助け): 確定した道のうち工作の済んでいない長さと、要るセットの数を道具ごとに。
+ * 地形は低い方の端から見る(工作は上へ進む)。セットは1つのつながりごとに 50m で切り上げ、使った分を引く(work と同じ数え方)
+ */
+export function workLeft(s: RunState): Record<'rope' | 'wall', { m: number; kits: number }> {
+  const out = { rope: { m: 0, kits: 0 }, wall: { m: 0, kits: 0 } };
+  for (const id of confirmedLinks(s)) {
+    const l = s.mountain.links.find((x) => linkId(x) === id);
+    if (!l) continue;
+    const len = linkM(s.mountain, l);
+    const done = s.worked[id] ?? 0;
+    if (done >= len - 1e-6) continue;
+    const low = pointOf(s.mountain, l.a).alt <= pointOf(s.mountain, l.b).alt ? l.a : l.b;
+    const k = TERRAIN[linkTerrain(s.mountain, l, low)].kit;
+    out[k].m += len - done;
+    out[k].kits += Math.max(0, Math.ceil(len / KIT_M) - (s.kitsUsed[id] ?? 0));
+  }
+  out.rope.m = Math.round(out.rope.m);
+  out.wall.m = Math.round(out.wall.m);
+  return out;
+}
+
 /** 頂上まで確定しているか(S52。アタックが選べる) */
 export function summitConfirmed(s: RunState): boolean {
   const ok = confirmedLinks(s);

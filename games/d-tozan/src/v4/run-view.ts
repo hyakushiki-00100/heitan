@@ -8,6 +8,7 @@ import {
   RULES,
   type Ask,
   type RunState,
+  KIT_M,
   STOCK_KEYS,
   type Stock,
   type Team,
@@ -61,6 +62,7 @@ import {
   oxyBottles,
   stopOxygen,
   useOxygen,
+  workLeft,
 } from '../../../../packages/core/src/tozan/run';
 
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -231,13 +233,15 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         const ctl = editing
           ? `<tr class="gctl"><td colspan="3"><input type="number" min="1" max="999" value="${n}" data-gc="${k}" inputmode="numeric" aria-label="${STOCK_NAME(k)}の数"><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button><button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && camp ? '' : 'disabled'} title="${camp ? '' : '物資を置けるのはキャンプだけ'}">置く</button></td></tr>`
           : '';
-        return `<tr class="${editing ? 'gname' : ''}"><td>${STOCK_NAME(k)}<span class="k"> ${k === 'meal' ? 1 : ITEM[k].kg}kg</span></td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td></tr>${ctl}`;
+        // 登攀・登壁セットは1つで 50m 工作できる(S72)。隊の数で何 m 分かを添える
+        const reach = (k === 'rope' || k === 'wall') && t.goods[k] ? `<br><span class="k">隊の荷で約${t.goods[k] * KIT_M}m 工作できる</span>` : '';
+        return `<tr class="${editing ? 'gname' : ''}"><td>${STOCK_NAME(k)}<span class="k"> ${k === 'meal' ? 1 : ITEM[k].kg}kg</span>${reach}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td></tr>${ctl}`;
       })
       .join('');
     const goodsTable = goodsRows
       ? `<div class="scroll"><table class="goods"><tr><th>物資</th><th class="num">隊の荷</th><th class="num">${t.on ? '' : esc(pname(t.at))}</th></tr>${goodsRows}</table></div>`
       : '<p class="k">なし</p>';
-    const goodsBox = `${oxyRow(t)}${editing ? `<p class="k">数を入れて「積む」「置く」。あと <b>${Math.max(0, Math.round(ab.cap - ab.load))}</b>kg 積める(運搬 ${ab.cap}kg)。${camp ? '' : '物資を置けるのはキャンプ(テントのある地点)と BC だけ。'}</p>` : ''}${goodsTable}`;
+    const goodsBox = `${oxyRow(t)}${editing ? `<p class="k">数を入れて「積む」「置く」。あと <b>${Math.max(0, Math.round(ab.cap - ab.load))}</b>kg 積める(運搬 ${ab.cap}kg)。${camp ? '' : '物資を置けるのはキャンプ(テントのある地点)と BC だけ。'}</p>${workLeftText()}` : ''}${goodsTable}`;
     return `<h2>${teamName(t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
       ${heading(s, t) ? `<p class="head"><b>${esc(headText(t))}</b></p>` : ''}
       <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・帰還先 ${esc(pname(t.home))}</p>
@@ -289,6 +293,14 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return `<p class="k">酸素 使用中 <b>${n}</b>本${n ? `(あと約${hrs.toFixed(1)}時間)` : ''}・予備 ${t.goods.oxy}本 ${btn}</p>`;
   }
 
+  /** 工作の残り: 確定した道で工作の済んでいない長さと要るセット(1セット 50m。S72) */
+  function workLeftText(): string {
+    const w = workLeft(s);
+    if (!w.rope.m && !w.wall.m) return '';
+    const part = (name: string, x: { m: number; kits: number }) => (x.m ? `${name} ${x.kits}個(${x.m}m)` : '');
+    return `<p class="k">確定した道の工作の残り: ${[part('登攀セット', w.rope), part('登壁セット', w.wall)].filter(Boolean).join('・')}。1セットで50m。</p>`;
+  }
+
   /** 地図で地点を選んでいる間の説明と、数・運ぶ物の入力 */
   function pickBox(): string {
     const p = picking!;
@@ -298,7 +310,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         : '';
     const num = NEEDS_COUNT.includes(p) ? `<label>数 <input type="number" min="1" max="99" value="${count}" data-count="1" inputmode="numeric"></label>` : '';
     const from = p === 'carry2' && carryFrom ? `<span class="k">積む地点: ${esc(pname(carryFrom))}・${ITEM[carryItem].name} ${count}個。</span>` : '';
-    return `<div class="pick"><p class="k">${from}${PICK_HELP[p]}</p>${item || num ? `<p>${item}${num}</p>` : ''}<button type="button" class="small quiet" data-o="cancel">やめる</button></div>`;
+    return `<div class="pick"><p class="k">${from}${PICK_HELP[p]}</p>${p === 'work' ? workLeftText() : ''}${item || num ? `<p>${item}${num}</p>` : ''}<button type="button" class="small quiet" data-o="cancel">やめる</button></div>`;
   }
 
   // ---------- 見つけた道と確定(S52) ----------
