@@ -156,6 +156,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const k = known();
     const conf = new Set(s.roads.filter((r) => r.confirmed).flatMap((r) => r.links));
     let g = '';
+    let done = '';
     // 見つけただけの道は点線、確定した道は実線、工作の済んだ所は青の太線(S33・S52・S71)
     for (const l of m.links) {
       const id = linkId(l);
@@ -171,9 +172,11 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         const fromB = pointOf(m, l.b).alt < pointOf(m, l.a).alt;
         const [sx, sy] = fromB ? [x2, y2] : [x1, y1];
         const [ex, ey] = fromB ? [x1, y1] : [x2, y2];
-        g += `<line x1="${sx}" y1="${sy}" x2="${sx + (ex - sx) * f}" y2="${sy + (ey - sy) * f}" stroke="var(--blue)" stroke-width="10" stroke-linecap="round" opacity=".75"/>`;
+        // 点の丸に隠れないよう、道を全部描いてから上に重ねる
+        done += `<line x1="${sx}" y1="${sy}" x2="${sx + (ex - sx) * f}" y2="${sy + (ey - sy) * f}" stroke="var(--blue)" stroke-width="14" stroke-linecap="round"/>`;
       }
     }
+    g += done;
     for (const id of shownPoints()) {
       const p = pointOf(m, id);
       const [x, y] = P(id);
@@ -200,7 +203,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       // 迷走中の隊は半透明で描く(S237)
       g += `<g data-tm="${t.id}" style="cursor:pointer"${t.lost ? ' opacity=".4"' : ''}><rect x="${x - 16 + dx}" y="${y + 14}" width="32" height="28" rx="6" fill="${t.id === sel ? 'var(--red)' : 'var(--blue)'}"/><text x="${x - 9 + dx}" y="${y + 36}" style="fill:#fff;stroke:none;font-size:20px">${t.n}</text></g>`;
     }
-    return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
+    return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>
+      <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>確定した道 <span class="lg work"></span>工作済み</p>`;
   }
 
   // ---------- 隊の窓(S18・S208) ----------
@@ -293,6 +297,21 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return `<p class="k">酸素 使用中 <b>${n}</b>本${n ? `(あと約${hrs.toFixed(1)}時間)` : ''}・予備 ${t.goods.oxy}本 ${btn}</p>`;
   }
 
+  /** 道の工作の進み具合(S71): 済んだ m / 全長 m */
+  function workTag(links: string[]): string {
+    let len = 0;
+    let w = 0;
+    for (const id of links) {
+      const l = m.links.find((x) => linkId(x) === id);
+      if (!l) continue;
+      const L = linkM(m, l);
+      len += L;
+      w += Math.min(L, s.worked[id] ?? 0);
+    }
+    if (w <= 0) return ' <span class="k">工作 まだ</span>';
+    return w >= len - 1 ? ' <span class="tag work">工作済み</span>' : ` <span class="tag work part">工作 ${Math.round(w)}/${Math.round(len)}m</span>`;
+  }
+
   /** 工作の残り: 確定した道で工作の済んでいない長さと要るセット(1セット 50m。S72) */
   function workLeftText(): string {
     const w = workLeft(s);
@@ -319,7 +338,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const rows = s.roads
       .map(
         (r) => `<li class="${r.confirmed ? '' : 'k'}"><b>${esc(pname(r.from))} → ${esc(pname(r.to))}</b>
-        ${r.confirmed ? '<span class="tag">確定</span>' : `<button type="button" class="small" data-cf="${r.id}">確定</button>`}<br><span class="k">${esc(roadText(s, r))}</span></li>`,
+        ${r.confirmed ? `<span class="tag">確定</span>${workTag(r.links)}` : `<button type="button" class="small" data-cf="${r.id}">確定</button>`}<br><span class="k">${esc(roadText(s, r))}</span></li>`,
       )
       .join('');
     return `<h3>見つけた道</h3><ul class="roads">${rows}</ul>`;

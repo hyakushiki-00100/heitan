@@ -119,3 +119,12 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .goods tr.gctl td { text-align: right; white-space: nowrap; padding-top: 2px; }
 .goods tr.gctl input { width: 4.5em; margin-right: 4px; }
 .goods tr.gctl button { margin-left: 4px; }
+
+/* 地図の凡例と、道の工作の進み具合 */
+.legend { margin: 4px 0 6px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.legend .lg { display: inline-block; width: 26px; height: 0; vertical-align: middle; margin-right: 3px; }
+.legend .lg.dash { border-top: 2px dashed var(--ink); opacity: .6; }
+.legend .lg.conf { border-top: 3px solid var(--ink); }
+.legend .lg.work { border-top: 6px solid var(--blue); border-radius: 3px; }
+.tag.work { background: var(--blue); color: #fff; border-color: var(--blue); }
+.tag.work.part { background: transparent; color: var(--blue); }
