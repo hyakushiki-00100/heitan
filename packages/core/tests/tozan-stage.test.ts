@@ -112,6 +112,7 @@ describe('S171 山の段階', () => {
     autoBuy(p);
     Object.assign(RULES, KEEP);
     RULES.events = 0;
+    RULES.arriveRadio = false;
     const s = startRun(p, 2, c.knowledge[snow.id]);
     answer(s, 0, 'go');
     expect(withdraw(s).ok).toBe(true);
@@ -165,6 +166,7 @@ describe('S158 イベント', () => {
     RULES.eventRate = 1;
     expect(dayEvent(s)).not.toBeNull();
     RULES.events = 0;
+    RULES.arriveRadio = false;
     expect(dayEvent(s)).toBeNull();
     Object.assign(RULES, KEEP);
   });

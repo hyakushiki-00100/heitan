@@ -48,6 +48,7 @@ function setup(seed = 1): RunState {
   RULES.illRate = 0; // 体調不良・凍傷の影響を外す(tozan-body.test.ts で確かめる)
   RULES.disasters = 0; // 災害を外す(tozan-disaster.test.ts で確かめる)
   RULES.events = 0; // イベント・雑談の無線を外す(tozan-event.test.ts で確かめる)
+  RULES.arriveRadio = false;
   RULES.fbRate = 0;
   answer(s, 0, 'go');
   s.known.push(...shortest(m, 'BCS', 'SUM')!.map(linkId));

@@ -169,6 +169,8 @@ export const RULES = {
   // ---- 3d: イベント・雑談の無線(S158・S238。種類は手本どおり、起き方と効き目はすべて仮) ----
   /** イベントと雑談の起き方の全体の倍率(テストで 0 にして外す。遊びでは 1) */
   events: 1,
+  /** 移動・運搬の到着を無線で知らせて止まるか(U 2026-12-22)。古いテストは切って、到着の無線は tozan-arrive.test.ts で確かめる */
+  arriveRadio: true,
   /** 1日に1回(昼)、イベントが起きる見込み */
   eventRate: 0.2,
   /** 動いている隊が1時間に雑談の無線をよこす見込み(1隊1日1回まで) */
@@ -449,7 +451,8 @@ export function clock(s: RunState): string {
 export const isDark = (s: RunState): boolean => tod(s.min) >= (DARK[s.month] ?? 1110) || tod(s.min) < WAKE;
 export const member = (s: RunState, id: string): RMember => s.members.find((m) => m.id === id)!;
 export const team = (s: RunState, id: string): Team | undefined => s.teams.find((t) => t.id === id);
-export const teamName = (t: Team): string => `${t.n}隊`;
+/** 隊の呼び名: 隊長の名前で「○○隊」(手本の画面「内野隊」。2026-12-22 ユーザー決定)。地図の旗は番号のまま */
+export const teamName = (s: RunState, t: Team): string => `${member(s, t.leader).name}隊`;
 export const teamMembers = (s: RunState, t: Team): RMember[] => t.members.map((id) => member(s, id));
 const log = (s: RunState, text: string) => s.log.push({ min: s.min, text });
 /** 作戦日誌に書く(S239) */
@@ -660,7 +663,8 @@ export function teamAbility(s: RunState, t: Team): TeamAbility {
 
 // ---------------- 編成(S11・S16・S17) ----------------
 /** 編成できる隊: 地点にいて、命令を実行していない(移動中・作業中は編成できない) */
-export const canForm = (t: Team): boolean => !t.on && !t.order && !t.eating;
+/** 編成できるか: 止まっている隊だけ。食事中もできる(手本は食事の時間に組み替えられる。S96 の不具合はそのため。2026-12-22) */
+export const canForm = (t: Team): boolean => !t.on && !t.order;
 
 /** 隊員を抜き出して新しい隊を作る。リーダーは抜き出した中で統率がいちばん高い人 */
 export function newTeam(s: RunState, from: string, ids: string[]): R & { team?: Team } {
@@ -689,7 +693,7 @@ export function moveMember(s: RunState, id: string, to: string): R {
   if (!canForm(src) || !canForm(dst)) return NO('移動中・作業中の隊は編成できない');
   if (src.at !== dst.at) return NO('同じ地点にいる隊どうしだけ');
   const cap = leadCap(member(s, dst.leader).stats.lead);
-  if (dst.members.length + 1 > cap) return NO(`${teamName(dst)}は統率の上限(${cap}人)に達している`);
+  if (dst.members.length + 1 > cap) return NO(`${teamName(s, dst)}は統率の上限(${cap}人)に達している`);
   src.members = src.members.filter((x) => x !== id);
   dst.members.push(id);
   m.team = dst.id;
@@ -825,7 +829,7 @@ function give(s: RunState, t: Team, o: Order): R {
   if (!isReturn(o) && !t.order && !wasOn && isLate(s, t)) {
     t.path = [];
     s.asks.push({ kind: 'late', team: t.id, order: o });
-    log(s, `${teamName(t)}: 「今日はもう遅いので…」`);
+    log(s, `${teamName(s, t)}: 「今日はもう遅いので…」`);
     return OK;
   }
   start(s, t, o);
@@ -836,10 +840,10 @@ function start(s: RunState, t: Team, o: Order): void {
   t.bivouac = false;
   if (o.kind === 'attack') {
     // アタック開始の無線(S227。手本「ただいまから、アタックを開始します」。文は自作)
-    diary(s, `${teamName(t)} アタック開始`);
+    diary(s, `${teamName(s, t)} アタック開始`);
     report(s, t, 'これからアタックを始める。必ず登頂してくる');
   }
-  log(s, `${teamName(t)}: ${o.label}(${pointOf(s.mountain, o.to).name ?? `${pointOf(s.mountain, o.to).alt}m 地点`}${o.kind === 'move' ? 'へ' : o.kind === 'scout' || o.kind === 'work' ? 'から' : o.kind === 'carry' ? 'で積む' : 'で'})`);
+  log(s, `${teamName(s, t)}: ${o.label}(${pointOf(s.mountain, o.to).name ?? `${pointOf(s.mountain, o.to).alt}m 地点`}${o.kind === 'move' ? 'へ' : o.kind === 'scout' || o.kind === 'work' ? 'から' : o.kind === 'carry' ? 'で積む' : 'で'})`);
 }
 
 /** 移動の命令(S19 移動・帰還・BC帰還・キャンプ移動) */
@@ -943,7 +947,7 @@ const isLate = (s: RunState, t: Team): boolean => !isDark(s) && tod(s.min) >= re
 function afterTask(s: RunState, t: Team, o: Order): void {
   if (!isReturn(o) && t.at !== t.home && isLate(s, t)) {
     s.asks.push({ kind: 'dusk', team: t.id });
-    log(s, `${teamName(t)}: 「撤退したい」`);
+    log(s, `${teamName(s, t)}: 「撤退したい」`);
   }
 }
 /** アタック(S164・S227): 頂上まで確定していればできる。どこから出すかの決まりはわからない(手本は最終キャンプから。仮: どこからでも) */
@@ -978,7 +982,7 @@ export function withdraw(s: RunState): R {
   const away = s.teams.filter((t) => t.on || t.at !== s.bc || t.order);
   // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(手本は遺体を置いたまま撤収できる。S156。扱いは仮)
   const stay = away.filter((t) => teamMembers(s, t).every((m) => m.out));
-  if (away.length > stay.length) return NO(`全隊が BC に戻っていない(${away.filter((t) => !stay.includes(t)).map(teamName).join('・')})`);
+  if (away.length > stay.length) return NO(`全隊が BC に戻っていない(${away.filter((t) => !stay.includes(t)).map((u) => teamName(s, u)).join('・')})`);
   for (const t of stay)
     for (const m of teamMembers(s, t)) {
       m.left = 'out';
@@ -1050,7 +1054,7 @@ export function useOxygen(s: RunState, teamId: string, n: number, anytime = fals
   t.goods.oxy -= n;
   t.oxyLeft += n * RULES.oxyMin;
   t.oxyN = n;
-  log(s, `${teamName(t)}: 酸素を${n}本使い始めた`);
+  log(s, `${teamName(s, t)}: 酸素を${n}本使い始めた`);
   return OK;
 }
 /** 使用中止(S113): 使用中のボンベを未使用に戻す。吸いかけの1本は使い切ったものとする(仮) */
@@ -1062,7 +1066,7 @@ export function stopOxygen(s: RunState, teamId: string): R {
   const back = Math.floor(t.oxyLeft / RULES.oxyMin);
   t.goods.oxy += back;
   t.oxyLeft = 0;
-  log(s, `${teamName(t)}: 酸素の使用をやめた(${back}本を戻した)`);
+  log(s, `${teamName(s, t)}: 酸素の使用をやめた(${back}本を戻した)`);
   return OK;
 }
 /** 停止(S19): 命令をやめて、その場(道の途中ならそこ)で止まる */
@@ -1071,7 +1075,7 @@ export function orderStop(s: RunState, teamId: string): R {
   if (!t) return NO('隊がない');
   t.order = null;
   t.path = [];
-  log(s, `${teamName(t)}: 停止`);
+  log(s, `${teamName(s, t)}: 停止`);
   return OK;
 }
 /** 帰還先変更(S19・S20): キャンプのある地点だけ */
@@ -1175,7 +1179,7 @@ function jobDone(s: RunState, t: Team): void {
     s.tents[at] = n;
     s.camps.push(at);
     s.stock[at] ??= noStock();
-    log(s, `${teamName(t)}: ${ptName(s, at)}にキャンプを作った(テント${n}張)`);
+    log(s, `${teamName(s, t)}: ${ptName(s, at)}にキャンプを作った(テント${n}張)`);
     diary(s, `${ptName(s, at)}にキャンプ設営(${pointOf(s.mountain, at).alt}m)`);
     // 設営を終えたら、帰還先をここに変えるかを聞いてくる(S220。3択)
     t.order = null;
@@ -1201,7 +1205,7 @@ function jobDone(s: RunState, t: Team): void {
       o.left = RULES.tentMin;
       return;
     }
-    log(s, `${teamName(t)}: ${o.label}を終えた(${ptName(s, at)} テント${s.tents[at] ?? 0}張)`);
+    log(s, `${teamName(s, t)}: ${o.label}を終えた(${ptName(s, at)} テント${s.tents[at] ?? 0}張)`);
   } else if (o.kind === 'level') {
     if (!s.levelKnown.includes(at)) s.levelKnown.push(at);
     if (levelMax(s, at) <= 0) return stopJob(s, t, 'ここは整地できない');
@@ -1217,7 +1221,7 @@ function jobDone(s: RunState, t: Team): void {
       o.left = RULES.levelMin;
       return;
     }
-    log(s, `${teamName(t)}: 整地工作を終えた(${ptName(s, at)} テントは ${tentCap(s, at)} 張まで)`);
+    log(s, `${teamName(s, t)}: 整地工作を終えた(${ptName(s, at)} テントは ${tentCap(s, at)} 張まで)`);
   }
   t.order = null;
   afterTask(s, t, o);
@@ -1228,7 +1232,7 @@ function stopJob(s: RunState, t: Team, text: string): void {
 }
 function report(s: RunState, t: Team, text: string): void {
   s.asks.push({ kind: 'report', team: t.id, text });
-  log(s, `${teamName(t)}: 「${text}」`);
+  log(s, `${teamName(s, t)}: 「${text}」`);
 }
 /**
  * 最後のテントを撤去してよいか(U 2026-12-17)。撤去は BC から遠いキャンプから順に: この先(BC から見てここを通った先)に
@@ -1261,7 +1265,7 @@ function load(s: RunState, t: Team, o: Extract<Order, { kind: 'carry' }>): void 
   t.goods[o.item] += n;
   o.loaded = true;
   if (n < o.n) report(s, t, n === 0 ? `${ITEM[o.item].name}を積めなかった` : `${ITEM[o.item].name}は ${n} 個しか積めなかった(${here[o.item] < 1 && n < o.n ? '足りない' : '重すぎる'})`);
-  else log(s, `${teamName(t)}: ${ITEM[o.item].name}を ${n} 個積んだ`);
+  else log(s, `${teamName(s, t)}: ${ITEM[o.item].name}を ${n} 個積んだ`);
   if (n === 0) {
     t.order = null;
     return;
@@ -1376,14 +1380,14 @@ export function answer(s: RunState, i: number, a: Answer): R {
     if (a === 'retreat') {
       if (t.at !== t.home || t.on) {
         const r = orderHome(s, t.id);
-        if (!r.ok) log(s, `${teamName(t)}: 撤退できない(${r.why})`);
-      } else if (ask.kind === 'late') log(s, `${teamName(t)}: 今日はここで休む`);
+        if (!r.ok) log(s, `${teamName(s, t)}: 撤退できない(${r.why})`);
+      } else if (ask.kind === 'late') log(s, `${teamName(s, t)}: 今日はここで休む`);
     } else {
       t.pushedDay = day(s.min);
       if (ask.kind === 'late' && ask.order) {
         const r = routeTo(s, t, ask.order.to);
         if (r.ok) start(s, t, ask.order);
-        else log(s, `${teamName(t)}: 行けない(${r.why})`);
+        else log(s, `${teamName(s, t)}: 行けない(${r.why})`);
       }
     }
   }
@@ -1391,38 +1395,38 @@ export function answer(s: RunState, i: number, a: Answer): R {
     if (a === 'force' || a === 'forcehome') {
       t.force = true;
       t.bivouac = false;
-      log(s, `${teamName(t)}: 夜も強行${a === 'forcehome' ? 'してキャンプへ帰る' : ''}`);
+      log(s, `${teamName(s, t)}: 夜も強行${a === 'forcehome' ? 'してキャンプへ帰る' : ''}`);
       if (a === 'forcehome' && (t.at !== t.home || t.on)) {
         const r = orderHome(s, t.id);
-        if (!r.ok) log(s, `${teamName(t)}: 帰れない(${r.why})`);
+        if (!r.ok) log(s, `${teamName(s, t)}: 帰れない(${r.why})`);
       }
     } else t.bivouac = true;
   }
   if (ask.kind === 'wind' && t && a === 'shelter') {
     t.order = null;
     t.path = [];
-    log(s, `${teamName(t)}: その場で安全を確保して待つ`);
+    log(s, `${teamName(s, t)}: その場で安全を確保して待つ`);
   }
   if (ask.kind === 'mild' && t && a === 'amsrest') orderStop(s, t.id);
   if (ask.kind === 'ams' && t) {
     const r = a === 'amshome' ? (t.at !== t.home || t.on ? orderHome(s, t.id) : OK) : a === 'amsrest' ? orderStop(s, t.id) : OK;
-    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+    if (!r.ok) log(s, `${teamName(s, t)}: ${r.why}`);
   }
   if (ask.kind === 'hurt' && t) {
     const r = a === 'tobc' ? orderBC(s, t.id) : a === 'down' ? orderDown(s, t.id) : OK;
-    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+    if (!r.ok) log(s, `${teamName(s, t)}: ${r.why}`);
   }
   if (ask.kind === 'oxy' && t && a === 'oxymore') {
     const r = useOxygen(s, t.id, Math.max(1, Math.min(t.oxyN, t.goods.oxy)), true);
-    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+    if (!r.ok) log(s, `${teamName(s, t)}: ${r.why}`);
   }
   if (ask.kind === 'campdone' && t) {
     if (a === 'newhome') {
       if (s.camps.includes(t.at)) t.home = t.at;
-      log(s, `${teamName(t)}: 帰還先を${ptName(s, t.at)}に変えた`);
+      log(s, `${teamName(s, t)}: 帰還先を${ptName(s, t.at)}に変えた`);
     } else if (a === 'oldhome') {
       const r = orderHome(s, t.id);
-      if (!r.ok) log(s, `${teamName(t)}: 帰還できない(${r.why})`);
+      if (!r.ok) log(s, `${teamName(s, t)}: 帰還できない(${r.why})`);
     }
   }
   if (ask.kind === 'hungry' && t && a === 'eatpack') {
@@ -1431,7 +1435,7 @@ export function answer(s: RunState, i: number, a: Answer): R {
     const n = feedFromPacks(s, t, t.goods, t.goods);
     if (n) {
       t.eating = MEAL_MIN;
-      log(s, `${teamName(t)}: 食料パックを開けて食べた(${n}人)`);
+      log(s, `${teamName(s, t)}: 食料パックを開けて食べた(${n}人)`);
     }
   }
   if (ask.kind === 'scout' && t) {
@@ -1445,7 +1449,7 @@ export function answer(s: RunState, i: number, a: Answer): R {
           : a === 'home' && t.at !== t.home
             ? orderHome(s, t.id)
             : OK;
-    if (!r.ok) log(s, `${teamName(t)}: ${r.why}`);
+    if (!r.ok) log(s, `${teamName(s, t)}: ${r.why}`);
   }
   return OK;
 }
@@ -1519,7 +1523,7 @@ function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
   t.order = null;
   t.path = [];
   s.asks.push({ kind: 'report', team: t.id, text: `${ter}がどうしても進めません(登壁 ${teamAbility(s, t).wall})` });
-  log(s, `${teamName(t)}: 「どうしても進めません」(${ter})`);
+  log(s, `${teamName(s, t)}: 「どうしても進めません」(${ter})`);
   return false;
 }
 
@@ -1567,7 +1571,11 @@ function walk(s: RunState, t: Team): void {
 function arrive(s: RunState, t: Team, walked = false): void {
   const o = t.order!;
   if (o.kind === 'move') {
-    log(s, `${teamName(t)}: ${pointOf(s.mountain, t.at).name ?? '地点'}(${pointOf(s.mountain, t.at).alt}m)に着いた`);
+    // 移動(帰還・BC帰還を含む)で着いたときも無線で知らせて止まる(U 2026-12-22: 手本は移動・運搬の到着でも無線が来て止まった。文は自作)
+    const p = pointOf(s.mountain, t.at);
+    const msg = p.name ? `${p.name}(${p.alt}m)に着いた` : `${p.alt}m 地点に着いた`;
+    if (RULES.arriveRadio) report(s, t, `${msg}。指示を待つ`);
+    else log(s, `${teamName(s, t)}: ${msg}`);
     t.order = null;
     afterTask(s, t, o);
   } else if (o.kind === 'scout') {
@@ -1590,7 +1598,9 @@ function arrive(s: RunState, t: Team, walked = false): void {
     if (!o.loaded) load(s, t, o);
     else {
       // 行き先で止まって次の指示を待つ(S88)。置く数は編成で
-      log(s, `${teamName(t)}: 運搬で${ptName(s, t.at)}に着いた(${ITEM[o.item].name} ${t.goods[o.item]}個)`);
+      const msg = `運搬で${ptName(s, t.at)}に着いた(${ITEM[o.item].name} ${t.goods[o.item]}個)`;
+      if (RULES.arriveRadio) report(s, t, `${msg}。置く数は編成で`);
+      else log(s, `${teamName(s, t)}: ${msg}`);
       t.order = null;
       afterTask(s, t, o);
     }
@@ -1601,12 +1611,12 @@ function arrive(s: RunState, t: Team, walked = false): void {
 function summit(s: RunState, t: Team): void {
   const alt = pointOf(s.mountain, t.at).alt;
   s.summits.push({ team: t.id, min: s.min, members: [...t.members] });
-  diary(s, `登頂成功 ${teamName(t)} ${hhmm(tod(s.min))}(${teamMembers(s, t).map((m) => m.name).join('・')})`);
-  log(s, `${teamName(t)}: 登頂(${alt}m)`);
+  diary(s, `登頂成功 ${teamName(s, t)} ${hhmm(tod(s.min))}(${teamMembers(s, t).map((m) => m.name).join('・')})`);
+  log(s, `${teamName(s, t)}: 登頂(${alt}m)`);
   t.order = null;
   report(s, t, `登頂した! ${clock(s)}・標高 ${alt}m。これからキャンプへ向かう`);
   const r = orderHome(s, t.id);
-  if (!r.ok) log(s, `${teamName(t)}: 帰還できない(${r.why})`);
+  if (!r.ok) log(s, `${teamName(s, t)}: 帰還できない(${r.why})`);
 }
 /**
  * 合流(S228・S247): 相手の隊が同じ地点に止まっていれば、1つの隊になる(相手の隊長が率いる)。統率を超えてもよい(緊急。推測)。
@@ -1624,7 +1634,7 @@ function joined(s: RunState, t: Team, targetId: string): void {
   for (const k of STOCK_KEYS) u.goods[k] += t.goods[k];
   u.oxyLeft += t.oxyLeft;
   s.teams = s.teams.filter((x) => x !== t);
-  report(s, u, `予定どおり${teamName(t)}と会い、合流した(${u.members.length}人)`);
+  report(s, u, `予定どおり${teamName(s, t)}と会い、合流した(${u.members.length}人)`);
 }
 
 /** 1回の探査で道が見つかる見込み(S51: 探査の能力が低い・天気が悪いと見つかりにくい。式は仮) */
@@ -1647,7 +1657,7 @@ function scoutDone(s: RunState, t: Team): void {
   if (!cands.length || !hit || !pick) {
     const text = !cands.length ? 'この地点からは、もう新しい道は見つからない' : '道が見つからなかった';
     s.asks.push({ kind: 'scout', team: t.id, road: null, text });
-    log(s, `${teamName(t)}: 探査「${text}」`);
+    log(s, `${teamName(s, t)}: 探査「${text}」`);
     return;
   }
   const road: Road = { id: `r${s.roads.length + 1}`, from: t.at, to: pick.to, links: pick.links.map(linkId), confirmed: false };
@@ -1656,7 +1666,7 @@ function scoutDone(s: RunState, t: Team): void {
   const summit = road.to === s.mountain.summit;
   const text = roadText(s, road) + (summit ? '。頂上までの道を確保した。あとはアタックするだけだ' : '');
   s.asks.push({ kind: 'scout', team: t.id, road: road.id, text, ...(summit ? { summit: true } : {}) });
-  log(s, `${teamName(t)}: 探査「${text}」`);
+  log(s, `${teamName(s, t)}: 探査「${text}」`);
 }
 /** 見つけた道の説明(S33): 長さ・地形・行き着く先・危険な近道・キャンプ適地 */
 export function roadText(s: RunState, r: Road): string {
@@ -1695,12 +1705,12 @@ function work(s: RunState, t: Team): void {
       const l = nextWork(s, t.at, null);
       if (!l) {
         // 確定したルートの先端まで工作した: 知らせて、自分で帰還する(S223。手本「これ以上先の登攀ルートは未定です。帰還します」)
-        log(s, `${teamName(t)}: 工作が終わった(${pointOf(s.mountain, t.at).alt}m)`);
+        log(s, `${teamName(s, t)}: 工作が終わった(${pointOf(s.mountain, t.at).alt}m)`);
         t.order = null;
         report(s, t, 'この先のルートはまだ確定していない。帰還する');
         if (t.at !== t.home) {
           const r = orderHome(s, t.id);
-          if (!r.ok) log(s, `${teamName(t)}: 帰還できない(${r.why})`);
+          if (!r.ok) log(s, `${teamName(s, t)}: 帰還できない(${r.why})`);
         }
         return;
       }
@@ -1741,7 +1751,7 @@ function work(s: RunState, t: Team): void {
       t.order = null;
       const name = kit === 'wall' ? '登壁セット' : '登攀セット';
       s.asks.push({ kind: 'report', team: t.id, text: `${name}を使い切った。指示を待つ` });
-      log(s, `${teamName(t)}: ${name}を使い切った`);
+      log(s, `${teamName(s, t)}: ${name}を使い切った`);
       return;
     }
     if (spent <= 0) return;
@@ -1794,7 +1804,7 @@ function body(s: RunState, t: Team, walked: boolean): void {
     t.path = [];
     report(s, t, `${who.name}「腹が減ってもう動けない。引き上げる」`);
     const r = orderHome(s, t.id);
-    if (!r.ok) log(s, `${teamName(t)}: 引き上げられない(${r.why})`);
+    if (!r.ok) log(s, `${teamName(s, t)}: 引き上げられない(${r.why})`);
   }
 }
 
@@ -1824,7 +1834,7 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
     if (t.oxyLeft <= 0) {
       if (t.goods.oxy > 0) s.asks.push({ kind: 'oxy', team: t.id, text: `使用中の酸素がなくなった。予備のボンベが${t.goods.oxy}本ある` });
       else s.asks.push({ kind: 'report', team: t.id, text: '酸素がなくなった' });
-      log(s, `${teamName(t)}: 酸素が切れた`);
+      log(s, `${teamName(s, t)}: 酸素が切れた`);
     }
   }
   const sickLv = (m: RMember) => Math.max(m.ams, m.fbLv, m.inj, m.ill ? 2 : 0);
@@ -2026,12 +2036,12 @@ function meal(s: RunState, t: Team): void {
   if (teamMembers(s, t).some((m) => !m.ate) && t.goods.meal > 0) ate += feed(s, t, t.goods, t.members.length);
   if (ate > 0) {
     t.eating = MEAL_MIN;
-    log(s, `${teamName(t)}: 食事(${ate}人)`);
+    log(s, `${teamName(s, t)}: 食事(${ate}人)`);
   }
   // 携帯食料が足りず、食料パックを持っている: パックを開けてよいか聞いてくる(S91・S219。手本は食事の時刻 18:00 に出ている)
   if (teamMembers(s, t).some((m) => !m.ate) && t.goods.pack > 0 && !s.asks.some((a) => a.team === t.id && a.kind === 'hungry')) {
     s.asks.push({ kind: 'hungry', team: t.id, text: '携帯食料が足りない。食料パックを開けてよいか' });
-    log(s, `${teamName(t)}: 「食料パックを開けてよいか」`);
+    log(s, `${teamName(s, t)}: 「食料パックを開けてよいか」`);
   }
 }
 
@@ -2140,7 +2150,7 @@ export function dayEvent(s: RunState, force?: EventKind): EventKind | null {
     text = `${pointOf(s.mountain, team.at).alt}m の岩の中に、貝の化石を見つけた。ここは昔、海の底だったのだ`;
   }
   s.asks.push({ kind: 'event', ...(team ? { team: team.id } : {}), text });
-  log(s, `${team ? `${teamName(team)}: ` : ''}${text}`);
+  log(s, `${team ? `${teamName(s, team)}: ` : ''}${text}`);
   diary(s, text.split('。')[0]!);
   return k;
 }
@@ -2154,6 +2164,8 @@ export function chat(s: RunState, force = false): boolean {
   let said = false;
   for (const t of s.teams) {
     if (!t.order || isReturn(t.order) || !moving(t, s.min) || t.chatDay === d) continue;
+    // ほかの連絡(体調不良など)の返事を待っている隊は雑談をよこさない(2026-12-22 ユーザー指摘: 食い違う)
+    if (s.asks.some((a) => a.team === t.id)) continue;
     if (!force && draw(s) >= RULES.chatRate * RULES.events) continue;
     t.chatDay = d;
     const alt = altOf(s, t);
@@ -2163,11 +2175,13 @@ export function chat(s: RunState, force = false): boolean {
       ...(SNOWY.includes(w) ? ['雪がやまない。足元に気をつけて進む'] : []),
       ...(alt >= 6500 ? ['空の色が濃くなってきた。息が苦しいが、もう少しだ'] : []),
       ...(tod(s.min) >= 16 * 60 ? ['日が傾いてきた。影が長い'] : []),
-      '皆、調子はいいようだ',
+      // 「調子はいい」は、病気・けががなく、満腹度・士気・体力が低くないときだけ(基準は仮)
+      ...(teamMembers(s, t).every((m) => !ailments(m).length && !isDown(m) && m.full >= 30 && m.morale >= 50 && m.life >= 50) ? ['皆、調子はいいようだ'] : []),
+      '予定どおり進んでいる',
     ];
     const text = pick(s, lines);
     s.asks.push({ kind: 'chat', team: t.id, text });
-    log(s, `${teamName(t)}: 「${text}」`);
+    log(s, `${teamName(s, t)}: 「${text}」`);
     said = true;
   }
   return said;
@@ -2317,10 +2331,10 @@ function searchDone(s: RunState, t: Team, targetId: string): void {
   t.order = null;
   if (u && u.lost && spot(s, u) === t.at) {
     u.lost = false;
-    log(s, `${teamName(t)}: ${teamName(u)}を見つけた`);
-    diary(s, `${teamName(t)} ${teamName(u)}を発見`);
-    report(s, t, `${teamName(u)}を見つけた。ルートに連れ戻した`);
-  } else report(s, t, `${u ? teamName(u) : '捜している隊'}が見当たらない。もうルートに戻ったようだ`);
+    log(s, `${teamName(s, t)}: ${teamName(s, u)}を見つけた`);
+    diary(s, `${teamName(s, t)} ${teamName(s, u)}を発見`);
+    report(s, t, `${teamName(s, u)}を見つけた。ルートに連れ戻した`);
+  } else report(s, t, `${u ? teamName(s, u) : '捜している隊'}が見当たらない。もうルートに戻ったようだ`);
 }
 
 // ---------------- 災害・負傷・迷走(第2期 2c。S115〜S124・S142〜S149・S160・S212。式と量はすべて仮) ----------------
@@ -2375,8 +2389,8 @@ function accident(s: RunState, t: Team, kind: '雪崩' | '落石' | '滑落', vi
   const lost = lostChance > 0 && roll(s) < lostChance;
   const head = kind === '雪崩' ? '雪崩に巻き込まれた!' : kind === '落石' ? `落石が${victims[0]!.name}を襲った!` : `${victims[0]!.name}${victims.length > 1 ? `たち${victims.length}人` : ''}が滑落した!`;
   const body = hurt.length ? hurt.map(({ m, lv }) => `${m.name}が${m.out ? 'ひどい重傷を負い、もう登山は続けられない' : lv === 3 ? '意識不明の重傷' : lv === 2 ? '打撲(中度の負傷)' : '擦り傷(軽い負傷)'}`).join('、') : '大事には至らなかった';
-  log(s, `${teamName(t)}: ${kind}(${hurt.map(({ m, lv }) => `${m.name} 負傷${LVN[lv]}`).join('・') || '被害なし'}${lost ? '・迷走' : ''})`);
-  diary(s, `${teamName(t)} ${kind}${hurt.length ? `(負傷 ${hurt.length}人)` : ''}${lost ? ' 迷走' : ''}`);
+  log(s, `${teamName(s, t)}: ${kind}(${hurt.map(({ m, lv }) => `${m.name} 負傷${LVN[lv]}`).join('・') || '被害なし'}${lost ? '・迷走' : ''})`);
+  diary(s, `${teamName(s, t)} ${kind}${hurt.length ? `(負傷 ${hurt.length}人)` : ''}${lost ? ' 迷走' : ''}`);
   const worst = hurt.reduce((a, b) => (b.lv > a.lv ? b : a), { m: victims[0]!, lv: 0 });
   if (lost) {
     t.lost = true;
@@ -2393,8 +2407,8 @@ function lose(s: RunState, t: Team, why: string): void {
   t.lost = true;
   t.order = null;
   t.path = [];
-  log(s, `${teamName(t)}: 迷走(${why})`);
-  diary(s, `${teamName(t)} 迷走`);
+  log(s, `${teamName(s, t)}: 迷走(${why})`);
+  diary(s, `${teamName(s, t)} 迷走`);
   report(s, t, `${why}、ルートを見失った。動けない(迷走)`);
 }
 /** テントが壊れる(S79・S117・S118)。すべて壊れると中の物資もすべて失い、ただの地点に戻る */
@@ -2418,7 +2432,7 @@ function avalanche(s: RunState, p: string, ts: Team[]): void {
   if (p !== s.bc && s.camps.includes(p)) breakTents(s, p, Infinity, '雪崩で');
   for (const t of ts) {
     if (roll(s) < (teamAbility(s, t).dodge / 100) * RULES.avDodge) {
-      log(s, `${teamName(t)}: 雪崩をやり過ごした`);
+      log(s, `${teamName(s, t)}: 雪崩をやり過ごした`);
       report(s, t, '雪崩が来たが、うまくやり過ごした。大事には至らなかった');
     } else accident(s, t, '雪崩', teamMembers(s, t), 1, RULES.avLost);
   }
@@ -2477,7 +2491,7 @@ function hazards(s: RunState): void {
     if (t.lost) {
       if (roll(s) < RULES.lostFind * (dark ? 0.3 : 1) * (snowy(s) ? 0.5 : 1) * h) {
         t.lost = false;
-        log(s, `${teamName(t)}: ルートに戻った`);
+        log(s, `${teamName(s, t)}: ルートに戻った`);
         report(s, t, 'なんとかルートに戻れた。指示を待つ');
       }
       continue;
@@ -2523,7 +2537,7 @@ export function tick(s: RunState): boolean {
       const tired = teamMembers(s, t).find((m) => m.sleep < RULES.sleepLow);
       if (tired) {
         t.sleepUntil = s.min - WAKE + RULES.sleepUntil;
-        log(s, `${teamName(t)}: ${tired.name}たちがよく眠れず、昼まで起きられない`);
+        log(s, `${teamName(s, t)}: ${tired.name}たちがよく眠れず、昼まで起きられない`);
       }
     }
     s.asks.push({ kind: 'morning', text: MORNING_TEXT[weatherNow(s).kind] });
@@ -2541,7 +2555,7 @@ export function tick(s: RunState): boolean {
     if (t.order && !isReturn(t.order) && t.overdueDay !== d && isLate(s, t) && now >= retreatAt(s, t) + LATE_GRACE) {
       t.overdueDay = d;
       s.asks.push({ kind: 'dusk', team: t.id });
-      log(s, `${teamName(t)}: 「撤退したい」`);
+      log(s, `${teamName(s, t)}: 「撤退したい」`);
     }
   }
   // 強風で行動が困難(S109・S226): 動いている隊が windSlow 以上の風に当たると、その日に一度だけ言ってくる
@@ -2549,7 +2563,7 @@ export function tick(s: RunState): boolean {
     if (t.order && !isReturn(t.order) && moving(t, s.min) && t.windDay !== d && windAt(s, t.at) >= RULES.windSlow) {
       t.windDay = d;
       s.asks.push({ kind: 'wind', team: t.id, text: `風が強くて(${windAt(s, t.at)}m/s)、これ以上動くのは難しい` });
-      log(s, `${teamName(t)}: 「風が強くて動くのが難しい」`);
+      log(s, `${teamName(s, t)}: 「風が強くて動くのが難しい」`);
     }
   }
   // 暗くなる(S26)
@@ -2558,7 +2572,7 @@ export function tick(s: RunState): boolean {
       if (t.order && !t.force) {
         t.bivouac = true;
         s.asks.push({ kind: 'dark', team: t.id });
-        log(s, `${teamName(t)}: 暗くなったのでビバークする`);
+        log(s, `${teamName(s, t)}: 暗くなったのでビバークする`);
       }
     }
   }

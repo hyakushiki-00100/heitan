@@ -62,13 +62,27 @@ import {
   oxyBottles,
   stopOxygen,
   useOxygen,
+  tod,
   workLeft,
 } from '../../../../packages/core/src/tozan/run';
 
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const STOCK_NAME = (k: keyof Stock) => (k === 'meal' ? '携帯食料' : ITEM[k].name);
 /** 1刻み(10分)を進める間隔(ms) */
-const STEP_MS = 150;
+/**
+ * 時間の進む速さ(仕様書 §5 #3。2026-12-22 承認の案。数値は仮): 10分進むまでの実時間(ミリ秒)。
+ * 普通 = 1時間3秒。速い = 1時間0.9秒(前の速さ)。夜(18〜5時)は4倍速。ただし夜に動いている隊(強行など)がいる間は昼と同じ
+ */
+const STEP_MS = { normal: 500, fast: 150 } as const;
+const NIGHT_X = 4;
+type Speed = keyof typeof STEP_MS;
+function loadSpeed(): Speed {
+  try {
+    return localStorage.getItem('d-tozan-speed') === 'fast' ? 'fast' : 'normal';
+  } catch {
+    return 'normal';
+  }
+}
 const PICK_HELP = {
   move: '地図で行き先を選んでください(分かっている道でつながった地点だけ)。',
   campmove: '地図で行き先のキャンプを選んでください(帰還先は変わりません)。',
@@ -92,6 +106,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   let sel: string = s.teams[0]!.id;
   let running = false;
   let timer = 0;
+  let speed: Speed = loadSpeed();
   /** 地図で行き先を選んでいる命令 */
   let picking: Pick | null = null;
   /** 編成の画面(S245): 隊員を移す画面と物資を移す画面を分ける(手本どおり) */
@@ -216,7 +231,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         const star = mb.id === t.leader ? '★' : '';
         const others = s.teams.filter((u) => u !== t && u.at === t.at && !u.on && canForm(u) && canForm(t));
         const btn = canForm(t) && form === 'member'
-          ? `${mb.id !== t.leader ? `<button type="button" class="small" data-lead="${mb.id}">リーダーに</button>` : ''}${t.members.length > 1 ? `<button type="button" class="small" data-split="${mb.id}">新しい隊へ</button>` : ''}${others.map((u) => `<button type="button" class="small" data-to="${u.id}" data-mb="${mb.id}">${teamName(u)}へ</button>`).join('')}`
+          ? `${mb.id !== t.leader ? `<button type="button" class="small" data-lead="${mb.id}">リーダーに</button>` : ''}${t.members.length > 1 ? `<button type="button" class="small" data-split="${mb.id}">新しい隊へ</button>` : ''}${others.map((u) => `<button type="button" class="small" data-to="${u.id}" data-mb="${mb.id}">${teamName(s, u)}へ</button>`).join('')}`
           : '';
         return `<div class="mem"><b>${star}${esc(mb.name)}</b>
           <span class="bars"><span class="bar" title="体力 ${Math.round(mb.life)}"><i style="width:${mb.life}%" class="${mb.life < 30 ? 'low' : ''}"></i></span>
@@ -246,7 +261,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ? `<div class="scroll"><table class="goods"><tr><th>物資</th><th class="num">隊の荷</th><th class="num">${t.on ? '' : esc(pname(t.at))}</th></tr>${goodsRows}</table></div>`
       : '<p class="k">なし</p>';
     const goodsBox = `${oxyRow(t)}${editing ? `<p class="k">数を入れて「積む」「置く」。あと <b>${Math.max(0, Math.round(ab.cap - ab.load))}</b>kg 積める(運搬 ${ab.cap}kg)。${camp ? '' : '物資を置けるのはキャンプ(テントのある地点)と BC だけ。'}</p>${workLeftText()}` : ''}${goodsTable}`;
-    return `<h2>${teamName(t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
+    return `<h2>${teamName(s, t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
       ${heading(s, t) ? `<p class="head"><b>${esc(headText(t))}</b></p>` : ''}
       <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・帰還先 ${esc(pname(t.home))}</p>
       <p class="ab">速度 <b class="${ab.speedLoaded < RULES.speedWarn ? 'warn' : ''}">${ab.speedLoaded}</b>${t.order ? `<span class="k">(いま ${Math.round(speedNow(s, t))}m/時)</span>` : ''} 登壁 <b>${ab.wall}</b> 探査 <b>${ab.scout}</b> 回避 <b>${ab.dodge}</b>
@@ -274,11 +289,11 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       </div>
       ${joining ? `<div class="pick"><p class="k">合流する相手の隊を選んでください。相手のいる地点へ行って1つの隊になります(道の途中の隊には合流できない)。</p><p>${s.teams
         .filter((u) => u !== t)
-        .map((u) => `<button type="button" class="small" data-join="${u.id}" ${u.on ? 'disabled' : ''}>${teamName(u)}(${esc(where(u))})</button>`)
+        .map((u) => `<button type="button" class="small" data-join="${u.id}" ${u.on ? 'disabled' : ''}>${teamName(s, u)}(${esc(where(u))})</button>`)
         .join('')}</p><button type="button" class="small quiet" data-o="cancel">やめる</button></div>` : ''}
       ${searching ? `<div class="pick"><p class="k">捜索する隊を選んでください。迷走している隊のいる地点へ行って探します。見つけると、その隊はルートに戻ります。</p><p>${s.teams
         .filter((u) => u !== t && u.lost)
-        .map((u) => `<button type="button" class="small" data-search="${u.id}">${teamName(u)}(${esc(where(u))})</button>`)
+        .map((u) => `<button type="button" class="small" data-search="${u.id}">${teamName(s, u)}(${esc(where(u))})</button>`)
         .join('')}</p><button type="button" class="small quiet" data-o="cancel">やめる</button></div>` : ''}
       ${picking ? pickBox() : ''}
       <h3>編成 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>
@@ -439,18 +454,18 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       a.kind === 'morning'
         ? `朝になりました。${a.text ?? ''}`
         : a.kind === 'dusk'
-          ? `${t ? teamName(t) : ''}「撤退したい」`
+          ? `${t ? teamName(s, t) : ''}「撤退したい」`
           : a.kind === 'late'
-            ? `${t ? teamName(t) : ''}「今日はもう遅いので…」`
+            ? `${t ? teamName(s, t) : ''}「今日はもう遅いので…」`
             : a.kind === 'dark'
-              ? `${t ? teamName(t) : ''}「暗くて、これ以上動くのは危ない。ここでビバークしようと思う」`
+              ? `${t ? teamName(s, t) : ''}「暗くて、これ以上動くのは危ない。ここでビバークしようと思う」`
               : a.kind === 'omen' || (a.kind === 'event' && !t)
                 ? `${a.text ?? ''}`
               : a.kind === 'hungry' || a.kind === 'campdone'
-                ? `${t ? teamName(t) : ''}「${a.text ?? ''}」`
+                ? `${t ? teamName(s, t) : ''}「${a.text ?? ''}」`
               : a.kind === 'scout'
-                ? `${t ? teamName(t) : ''}(探査)「${a.text ?? ''}」${a.road ? ' ※確定は「見つけた道」から' : ''}`
-                : `${t ? teamName(t) : ''}「${a.text ?? ''}」`;
+                ? `${t ? teamName(s, t) : ''}(探査)「${a.text ?? ''}」${a.road ? ' ※確定は「見つけた道」から' : ''}`
+                : `${t ? teamName(s, t) : ''}「${a.text ?? ''}」`;
     return `<div class="ask"><p><b>無線</b> ${esc(text)}</p><div class="row">${answersFor(a.kind, a)
       .map((x) => `<button type="button" data-ans="${i}" data-a="${x}">${ANSWER_TEXT[x]}</button>`)
       .join('')}</div></div>`;
@@ -468,8 +483,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const allHome = s.teams.every((u) => (!u.on && u.at === s.bc && !u.order) || teamMembers(s, u).every((x) => x.out));
     top.innerHTML = `<span class="clock">${clock(s)}</span><span class="wx">${weatherText()}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s ${tempAt(s, s.bc)}℃</span>
       <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
+      <button type="button" data-speed="1" class="quiet" title="時間の進む速さ">${speed === 'fast' ? '速い' : '普通'}</button>
       <button type="button" data-wd="1" class="quiet" ${allHome && !s.asks.length ? '' : 'disabled title="全隊が BC に戻ってから"'}>撤収…</button>`;
-    const tabs = s.teams.map((u) => `<button type="button" data-tm="${u.id}" class="${u.id === sel ? 'on' : 'quiet'}">${teamName(u)}</button>`).join('');
+    const tabs = s.teams.map((u) => `<button type="button" data-tm="${u.id}" class="${u.id === sel ? 'on' : 'quiet'}">${teamName(s, u)}</button>`).join('');
     const logs = s.log
       .slice(-60)
       .reverse()
@@ -491,12 +507,20 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
 
   function stop(): void {
     running = false;
-    clearInterval(timer);
+    clearTimeout(timer);
+  }
+  /** 次の10分までの待ち時間 */
+  function delay(): number {
+    const h = tod(s.min) / 60;
+    const night = h >= 18 || h < 5;
+    const active = s.teams.some((u) => u.order && !u.bivouac && !u.lost);
+    return STEP_MS[speed] / (night && !active ? NIGHT_X : 1);
   }
   function step(): void {
     const n = runUntilStop(s, 1);
     if (!n || s.asks.length) stop();
     render();
+    if (running) timer = window.setTimeout(step, delay());
   }
 
   function act(r: { ok: boolean; why?: string }): void {
@@ -504,7 +528,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-speed],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next]');
     if (!el) return;
     const d = el.dataset;
     if (d.next && s.ended && onNext) {
@@ -528,11 +552,18 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     } else if (d.join) {
       joining = false;
       act(orderJoin(s, t.id, d.join));
+    } else if (d.speed) {
+      speed = speed === 'fast' ? 'normal' : 'fast';
+      try {
+        localStorage.setItem('d-tozan-speed', speed);
+      } catch {
+        // 保存できなくても遊べる
+      }
     } else if (d.run) {
       if (running) stop();
       else if (!s.asks.length) {
         running = true;
-        timer = window.setInterval(step, STEP_MS);
+        timer = window.setTimeout(step, delay());
       }
     } else if (d.tm) {
       sel = d.tm;
