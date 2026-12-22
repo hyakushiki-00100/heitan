@@ -94,6 +94,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   let picking: Pick | null = null;
   /** 編成の画面(S245): 隊員を移す画面と物資を移す画面を分ける(手本どおり) */
   let form: 'member' | 'goods' = 'member';
+  /** 物資の移動で、品ごとに入れた数(描き直しても消えないよう覚える) */
+  const gcount: Partial<Record<keyof Stock, number>> = {};
   /** 運搬で選んだ積む地点 */
   let carryFrom: string | null = null;
   /** テント・整地セット・運搬の数と、運搬する物 */
@@ -218,18 +220,30 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       })
       .join('');
     const here = s.stock[t.at];
-    const goodsRows = STOCK_KEYS.filter((k) => t.goods[k] || (!t.on && here?.[k]))
-      .map(
-        (k) => `<tr><td>${STOCK_NAME(k)}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td>
-        <td>${canForm(t) && form === 'goods' ? `<button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && s.camps.includes(t.at) ? '' : 'disabled'} title="${s.camps.includes(t.at) ? '' : '物資を置けるのはキャンプだけ'}">置く</button><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button>` : ''}</td></tr>`,
-      )
-      .join('');
     const busy = !canForm(t);
+    // 物資の移動(S17。手本の編成の画面で、積む数・置く数を入れる)。隊のいる地点の物資と隊の荷を並べる
+    const editing = !busy && form === 'goods';
+    const camp = s.camps.includes(t.at);
+    const goodsRows = STOCK_KEYS.filter((k) => t.goods[k] || (!t.on && here?.[k]))
+      .map((k) => {
+        const n = gcount[k] ?? 1;
+        // 数と「積む」「置く」は品の下の行に出す(狭い画面でも切れないように)
+        const ctl = editing
+          ? `<tr class="gctl"><td colspan="3"><input type="number" min="1" max="999" value="${n}" data-gc="${k}" inputmode="numeric" aria-label="${STOCK_NAME(k)}の数"><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button><button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && camp ? '' : 'disabled'} title="${camp ? '' : '物資を置けるのはキャンプだけ'}">置く</button></td></tr>`
+          : '';
+        return `<tr class="${editing ? 'gname' : ''}"><td>${STOCK_NAME(k)}<span class="k"> ${k === 'meal' ? 1 : ITEM[k].kg}kg</span></td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td></tr>${ctl}`;
+      })
+      .join('');
+    const goodsTable = goodsRows
+      ? `<div class="scroll"><table class="goods"><tr><th>物資</th><th class="num">隊の荷</th><th class="num">${t.on ? '' : esc(pname(t.at))}</th></tr>${goodsRows}</table></div>`
+      : '<p class="k">なし</p>';
+    const goodsBox = `${oxyRow(t)}${editing ? `<p class="k">数を入れて「積む」「置く」。あと <b>${Math.max(0, Math.round(ab.cap - ab.load))}</b>kg 積める(運搬 ${ab.cap}kg)。${camp ? '' : '物資を置けるのはキャンプ(テントのある地点)と BC だけ。'}</p>` : ''}${goodsTable}`;
     return `<h2>${teamName(t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
       ${heading(s, t) ? `<p class="head"><b>${esc(headText(t))}</b></p>` : ''}
       <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・帰還先 ${esc(pname(t.home))}</p>
       <p class="ab">速度 <b class="${ab.speedLoaded < RULES.speedWarn ? 'warn' : ''}">${ab.speedLoaded}</b>${t.order ? `<span class="k">(いま ${Math.round(speedNow(s, t))}m/時)</span>` : ''} 登壁 <b>${ab.wall}</b> 探査 <b>${ab.scout}</b> 回避 <b>${ab.dodge}</b>
-      運搬 <b>${ab.cap}</b>kg 総荷重量 <b class="${ab.load > ab.cap ? 'warn' : ''}">${Math.round(ab.load)}</b>kg</p>
+      運搬 <b>${ab.cap}</b>kg 総荷重量 <b class="${ab.load > ab.cap ? 'warn' : ''}">${Math.round(ab.load)}</b>kg
+      ${busy ? '' : `<button type="button" class="small" data-form="goods" data-jump="1">荷を積む・置く…</button>`}</p>
       ${ab.speedLoaded < RULES.speedWarn ? `<p class="warn">速度が${RULES.speedWarn}を切っています。荷を減らすと速くなります。</p>` : ''}
       ${over ? `<p class="warn">人数が統率の上限(${ab.leadCap}人)を超えています。帰還・BC帰還・停止だけできます。編成で隊を分けてください。</p>` : ''}
       <h3>命令</h3><div class="orders">
@@ -260,9 +274,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         .join('')}</p><button type="button" class="small quiet" data-o="cancel">やめる</button></div>` : ''}
       ${picking ? pickBox() : ''}
       <h3>編成 ${busy ? '<span class="k">(移動中・作業中は編成できない)</span>' : ''}</h3>
-      ${busy ? '' : `<div class="tabs"><button type="button" data-form="member" class="${form === 'member' ? 'on' : 'quiet'}">隊員の移動</button><button type="button" data-form="goods" class="${form === 'goods' ? 'on' : 'quiet'}">物資の移動</button></div>`}
-      <h3>隊員</h3>${bars}
-      <h3>物資</h3>${oxyRow(t)}${goodsRows ? `<table><tr><th>物資</th><th class="num">隊</th><th class="num">${t.on ? '' : 'ここ'}</th><th></th></tr>${goodsRows}</table>` : '<p class="k">なし</p>'}`;
+      ${busy ? '' : `<div class="tabs"><button type="button" data-form="member" class="${form === 'member' ? 'on' : 'quiet'}">隊員の移動</button><button type="button" data-form="goods" class="${form === 'goods' ? 'on' : 'quiet'}">物資の移動(荷を積む・置く)</button></div>`}
+      ${editing ? `<h3 id="goods">物資</h3>${goodsBox}<h3>隊員</h3>${bars}` : `<h3>隊員</h3>${bars}<h3 id="goods">物資</h3>${goodsBox}${busy ? '' : '<p class="k">積む・置くは、編成の「物資の移動」で。</p>'}`}`;
   }
 
   /** 酸素(S112・S113): 使用中の本数と、あと何時間吸えるか。本数は編成の画面(物資の移動)で変える */
@@ -558,8 +571,16 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       act(r);
     } else if (d.to && d.mb) act(moveMember(s, d.mb, d.to));
     else if (d.form) form = d.form as typeof form;
-    else if (d.g && d.n) act(moveGoods(s, t.id, 'here', d.g as keyof Stock, Number(d.n)));
+    else if (d.g && d.n) {
+      // 入れた数だけ動かす。持っている数・置いてある数より多ければ、あるだけ
+      const k = d.g as keyof Stock;
+      const sign = Number(d.n);
+      const have = sign > 0 ? (s.stock[t.at]?.[k] ?? 0) : t.goods[k];
+      const n = Math.min(have, Math.max(1, gcount[k] ?? 1));
+      act(moveGoods(s, t.id, 'here', k, sign * n));
+    }
     render();
+    if (d.jump) document.getElementById('goods')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
 
   // 数と運ぶ物の入力(描き直すと消えないよう、値だけ覚える)
@@ -567,6 +588,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const el = e.target as HTMLInputElement | HTMLSelectElement;
     if (el.dataset.count) count = Math.max(1, Math.floor(Number(el.value)) || 1);
     if (el.dataset.item) carryItem = el.value as Item;
+    if (el.dataset.gc) gcount[el.dataset.gc as keyof Stock] = Math.max(1, Math.floor(Number(el.value)) || 1);
   };
 
   // 自動確認(スクリーンショットのスクリプト)から状態を見られるようにする

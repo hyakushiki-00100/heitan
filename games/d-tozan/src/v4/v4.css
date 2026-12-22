@@ -113,3 +113,9 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 /* 3c まとめ・新聞の切り抜き */
 .result table.sum th { text-align: left; white-space: nowrap; padding-right: 12px; }
 .clip { margin: 8px 0; padding: 10px 14px; border-left: 4px solid var(--line); background: var(--panel); font-family: serif; }
+
+/* 物資の移動: 数を入れて積む・置く(品の下の行) */
+.goods tr.gname td { border-bottom: 0; padding-bottom: 0; }
+.goods tr.gctl td { text-align: right; white-space: nowrap; padding-top: 2px; }
+.goods tr.gctl input { width: 4.5em; margin-right: 4px; }
+.goods tr.gctl button { margin-left: 4px; }
