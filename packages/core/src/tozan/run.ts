@@ -931,8 +931,48 @@ export function summitConfirmed(s: RunState): boolean {
 export function orderWork(s: RunState, teamId: string, at: string): R {
   const t = team(s, teamId);
   if (!t) return NO('隊がない');
-  if (!nextWork(s, at, null)) return NO('この地点から先に、工作の済んでいない確定した道がない');
+  if (!nextWork(s, at, null) && !pathToWork(s, at)) return NO('この地点から先に、工作の済んでいない確定した道がない');
   return give(s, t, { kind: 'work', to: at, label: '工作', working: false });
+}
+/**
+ * 工作済みの区間の先にある、工作の残る地点までの道(2026-12-23 の不具合の直し)。
+ * 工作の済んだ確定した道だけを、BC から遠ざかる向きにたどる。いちばん近い所を選ぶ(同じならより高い所)
+ */
+function pathToWork(s: RunState, at: string): string[] | null {
+  const ok = confirmedLinks(s);
+  const links = (p: string) => linksAt(s.mountain, p).filter((l) => ok.has(linkId(l)));
+  const done = (l: TLink) => (s.worked[linkId(l)] ?? 0) >= linkM(s.mountain, l) - 1e-6;
+  // BC からの道のり(確定した道)
+  const far: Record<string, number> = { [s.bc]: 0 };
+  const open = [s.bc];
+  while (open.length) {
+    open.sort((a, b) => far[a]! - far[b]!);
+    const cur = open.shift()!;
+    for (const l of links(cur)) {
+      const nx = otherEnd(l, cur);
+      const d = far[cur]! + linkM(s.mountain, l);
+      if (d < (far[nx] ?? Infinity)) {
+        far[nx] = d;
+        open.push(nx);
+      }
+    }
+  }
+  if (far[at] === undefined) return null;
+  const ahead = (from: string, l: TLink) => (far[otherEnd(l, from)] ?? Infinity) > far[from]!;
+  let front: { id: string; path: string[] }[] = [{ id: at, path: [] }];
+  while (front.length) {
+    const next: typeof front = [];
+    for (const f of front)
+      for (const l of links(f.id))
+        if (done(l) && ahead(f.id, l)) {
+          const nx = otherEnd(l, f.id);
+          next.push({ id: nx, path: [...f.path, nx] });
+        }
+    const hit = next.filter((n) => links(n.id).some((l) => !done(l) && ahead(n.id, l)));
+    if (hit.length) return hit.reduce((a, b) => (pointOf(s.mountain, b.id).alt > pointOf(s.mountain, a.id).alt ? b : a)).path;
+    front = next;
+  }
+  return null;
 }
 /** 次に工作するつながり: 確定していて、工作が済んでいないもの。登る向き(先の地点が高い)を選ぶ(仮) */
 function nextWork(s: RunState, at: string, came: string | null): TLink | null {
@@ -1704,6 +1744,13 @@ function work(s: RunState, t: Team): void {
     if (!t.on) {
       const l = nextWork(s, t.at, null);
       if (!l) {
+        // 次の区間が工作済みで、その先に残りがある: 歩いて越える(着くと arrive で工作に戻る)
+        const path = pathToWork(s, t.at);
+        if (path) {
+          t.path = path;
+          o.working = false;
+          return;
+        }
         // 確定したルートの先端まで工作した: 知らせて、自分で帰還する(S223。手本「これ以上先の登攀ルートは未定です。帰還します」)
         log(s, `${teamName(s, t)}: 工作が終わった(${pointOf(s.mountain, t.at).alt}m)`);
         t.order = null;
