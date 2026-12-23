@@ -65,6 +65,8 @@ import {
   useOxygen,
   tod,
   workLeft,
+  wallNeed,
+  wallOnWay,
 } from '../../../../packages/core/src/tozan/run';
 
 const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -92,7 +94,7 @@ const PICK_HELP = {
   sethome: '地図で帰還先のキャンプを選んでください。',
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
-  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(1張につき1時間かかります)。張れる数は地点の窓の「設置/最大」で分かります。',
+  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(1張につき2時間かかります)。張れる数は地点の窓の「設置/最大」で分かります。',
   tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください。',
   tentDel: '撤去するテントの数を決めて、地図でキャンプを選んでください。撤去したテントは隊が持ちます。',
   level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。',
@@ -292,6 +294,13 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return `<svg class="map topo" style="--u:${u}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }
 
+  /** 帰り道に、いまの隊では下れない壁があるときの注意 */
+  function wayBack(t: Team): string {
+    const w = wallOnWay(s, t, t.home) ?? wallOnWay(s, t, s.bc);
+    if (!w) return '';
+    return `<p class="warn">帰り道の${w.ter}(${esc(pname(w.at))}の先)を、いまの隊では通れません(登壁 ${teamAbility(s, t).wall}/必要 ${w.need})。工作するか、登壁の高い隊員を加えてください。</p>`;
+  }
+
   // ---------- 命令(手本の5分類。開いた分類の命令だけを出す) ----------
   function orderMenu(t: Team): string {
     const btn = (o: string, label: string, on = false, more = '') => `<button type="button" data-o="${o}" class="${on ? 'on' : ''}" ${more}>${label}</button>`;
@@ -369,6 +378,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ${t.order ? `<p class="k">いまの速さ ${Math.round(speedNow(s, t))}m/時</p>` : ''}
       ${ab.speedLoaded < RULES.speedWarn ? `<p class="warn">速度が${RULES.speedWarn}を切っています。荷を減らすと速くなります。</p>` : ''}
       ${over ? `<p class="warn">人数が統率の上限(${ab.leadCap}人)を超えています。帰還・BC帰還・停止だけできます。編成で隊を分けてください。</p>` : ''}
+      ${wayBack(t)}
       <h3>命令</h3>
       ${orderMenu(t)}
       ${joining ? `<div class="pick"><p class="k">合流する相手の隊を選んでください。相手のいる地点へ行って1つの隊になります(道の途中の隊には合流できない)。</p><p>${s.teams
@@ -458,7 +468,15 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       `<span class="gauge" title="${name} ${v}%"><span class="k">${name}</span><span class="bar safe"><i style="width:${v}%"></i></span><span class="num">${v}%</span></span>`;
     const ways = m.links
       .filter((l) => (l.a === pt || l.b === pt) && s.known.includes(linkId(l)))
-      .map((l) => `${linkTerrain(m, l, pt!)}`)
+      .map((l) => {
+        const low = pointOf(m, l.a).alt < pointOf(m, l.b).alt ? l.a : l.b;
+        const high = low === l.a ? l.b : l.a;
+        // 壁は、上りと下りに要る登壁を出す(工作済みなら下りは要らない)
+        const up = wallNeed(s, low, high);
+        const down = wallNeed(s, high, low).need;
+        if (!up.need) return `${linkTerrain(m, l, pt!)}`;
+        return `${up.ter}(${down ? `上り下りに登壁${up.need}` : `上りに登壁${up.need}・工作済みで下りは誰でも可`})`;
+      })
       .join('・');
     return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${p.t}${p.good ? '・キャンプ適地' : ''}</span>
       <span class="k">風速 ${windAt(s, pt)}m/s 気温 ${tempAt(s, pt)}℃</span>

@@ -79,12 +79,12 @@ export const RULES = {
   /** 壁を登る速さに登壁が効く: 地形の倍率 ×(base + 登壁 ÷ 100)(S39。仮) */
   wallSpeedBase: 0.5,
   // ---- 1e: キャンプ(S75〜S83。時間は仮) ----
-  /** キャンプ設営にかかる時間(1張あたりの分。U 2026-12-23。手本の読み取りは「半日ほど」) */
-  campMin: 60,
+  /** キャンプ設営にかかる時間(1張あたりの分。U 2026-12-23: 2時間。手本の読み取りは「半日ほど」) */
+  campMin: 120,
   /** テント1張の撤去にかかる時間(分。仮) */
   tentMin: 30,
   /** テント1張の増設にかかる時間(分。U 2026-12-23: 設営と同じ) */
-  tentAddMin: 60,
+  tentAddMin: 120,
   /** 整地セット1個の整地にかかる時間(分。仮) */
   levelMin: 60,
   /** 整地セット1個で増えるテントの数の出方(この中から1つ。やってみないと分からない S82。仮) */
@@ -1588,16 +1588,33 @@ export function speedNow(s: RunState, t: Team): number {
 }
 
 /** 壁を進めるか(S49)。足りなければ「どうしても進めません」と報告して止まる */
-function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
+/** from から to へ進むのに要る登壁(0 = 要らない)と壁の種類 */
+export function wallNeed(s: RunState, from: string, to: string): { need: number; ter: Terrain } {
   const l = linkOf(s, from, to);
   // 壁かどうかは登る向きの地形で決める(向きで変わると、上れた道を下れなくなる)
   const low = pointOf(s.mountain, to).alt < pointOf(s.mountain, from).alt ? to : from;
   // 工作済みの区間は、誰でも下れる(U 2026-12-23。d-model-spec §5 #38)
-  if (low === to && (s.worked[linkId(l)] ?? 0) >= linkM(s.mountain, l) - 1e-6) return true;
   const ter = linkTerrain(s.mountain, l, low);
+  if (low === to && (s.worked[linkId(l)] ?? 0) >= linkM(s.mountain, l) - 1e-6) return { need: 0, ter };
   // 雪の日は、登壁の低い隊が壁で動けなくなる(S104・S105。境目の上がり方は仮)
-  const need = WALL_NEED[ter] === undefined ? undefined : WALL_NEED[ter]! + WEATHER_RULES[weatherNow(s).kind].wallNeed;
-  if (need === undefined || teamAbility(s, t).wall >= need) return true;
+  const base = WALL_NEED[ter];
+  return { need: base === undefined ? 0 : base + WEATHER_RULES[weatherNow(s).kind].wallNeed, ter };
+}
+/** 隊が to へ帰る道で、いまの登壁では越えられない最初の壁(無ければ null)。帰れなくなる前に画面で知らせる */
+export function wallOnWay(s: RunState, t: Team, to: string): { at: string; ter: Terrain; need: number } | null {
+  const start = t.on ? t.on.to : t.at;
+  let from = start;
+  for (const next of knownPath(s, start, to) ?? []) {
+    if (next === from) continue;
+    const w = wallNeed(s, from, next);
+    if (teamAbility(s, t).wall < w.need) return { at: from, ...w };
+    from = next;
+  }
+  return null;
+}
+function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
+  const { need, ter } = wallNeed(s, from, to);
+  if (teamAbility(s, t).wall >= need) return true;
   t.order = null;
   t.path = [];
   s.asks.push({ kind: 'report', team: t.id, text: `${ter}がどうしても進めません(登壁 ${teamAbility(s, t).wall})` });

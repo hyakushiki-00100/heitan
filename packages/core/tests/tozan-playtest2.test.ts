@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import m0 from '../../../games/d-tozan/data/mountain1.json';
 import { type TMountain, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf } from '../src/tozan/map';
 import { autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/tozan/plan';
-import { RULES, WALL_NEED, answer, newTeam, orderMove, orderScout, startRun, tick } from '../src/tozan/run';
+import { RULES, WALL_NEED, answer, newTeam, orderMove, orderScout, startRun, tick, wallOnWay } from '../src/tozan/run';
 
 const m = m0 as unknown as TMountain;
 
@@ -41,6 +41,8 @@ describe('壁は登りだけ条件がかかる(工作していなければ下り
       s.known.push(linkId(wall));
       t.at = high;
       if (worked) s.worked[linkId(wall)] = linkM(m, wall);
+      // 動く前に、帰り道の壁が分かる
+      expect(wallOnWay(s, t, low)?.at ?? null).toBe(worked ? null : high);
       expect(orderMove(s, t.id, low).ok).toBe(true);
       for (let i = 0; i < 60 && t.at !== low; i++) {
         tick(s);
