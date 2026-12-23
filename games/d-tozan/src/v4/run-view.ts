@@ -75,6 +75,8 @@ const STOCK_NAME = (k: keyof Stock) => (k === 'meal' ? '携帯食料' : ITEM[k].
  */
 const STEP_MS = { normal: 500, fast: 150 } as const;
 const NIGHT_X = 4;
+/** 作業の報告ではない無線(返事のあと自動で再開する) */
+const NOTICE = ['omen', 'event', 'chat'];
 type Speed = keyof typeof STEP_MS;
 function loadSpeed(): Speed {
   try {
@@ -107,6 +109,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   let running = false;
   let timer = 0;
   let speed: Speed = loadSpeed();
+  let autoResume = false;
+  const uiLog: { min: number; text: string }[] = [];
+  let copied = '';
+  let logShown = '';
   /** 地図で行き先を選んでいる命令 */
   let picking: Pick | null = null;
   /** 編成の画面(S245): 隊員を移す画面と物資を移す画面を分ける(手本どおり) */
@@ -149,6 +155,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     if (s.min < t.sleepUntil) return `睡眠不足で${Math.floor((t.sleepUntil % 1440) / 60)}時まで眠っている`;
     if (t.eating) return '食事中';
     if (t.bivouac) return 'ビバーク';
+    if (t.shelter) return '強風で安全を確保中(風が弱まれば再開)';
     const o = t.order;
     if (o?.kind === 'carry') return `運搬(${ITEM[o.item].name}${o.n}個 ${pname(o.from)}→${pname(o.dest)}・${o.loaded ? '運んでいる' : '積みに行く'})${t.force ? '・夜も強行' : ''}`;
     if (o) return `${o.label}(${pname(o.to)}${o.kind === 'move' ? 'へ' : 'で'})${o.kind !== 'move' && 'n' in o ? ` 残り${o.n}` : ''}${t.force ? '・夜も強行' : ''}`;
@@ -475,8 +482,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const t = team(s, sel) ?? s.teams[0]!;
     sel = t.id;
     if (s.ended) {
-      top.innerHTML = `<span class="clock">${clock(s)}</span><span class="k">作戦終了</span>`;
-      app.innerHTML = resultView();
+      top.innerHTML = `<span class="clock">${clock(s)}</span><span class="k">作戦終了</span> <button type="button" data-copylog="1" class="quiet">記録コピー</button><span class="k">${esc(copied)}</span>`;
+      app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${resultView()}`;
       return;
     }
     // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(S156。扱いは仮)
@@ -484,6 +491,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     top.innerHTML = `<span class="clock">${clock(s)}</span><span class="wx">${weatherText()}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s ${tempAt(s, s.bc)}℃</span>
       <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
       <button type="button" data-speed="1" class="quiet" title="時間の進む速さ">${speed === 'fast' ? '速い' : '普通'}</button>
+      <button type="button" data-copylog="1" class="quiet" title="記録をコピー(試遊の調べ用)">記録コピー</button><span class="k">${esc(copied)}</span>
       <button type="button" data-wd="1" class="quiet" ${allHome && !s.asks.length ? '' : 'disabled title="全隊が BC に戻ってから"'}>撤収…</button>`;
     const tabs = s.teams.map((u) => `<button type="button" data-tm="${u.id}" class="${u.id === sel ? 'on' : 'quiet'}">${teamName(s, u)}</button>`).join('');
     const logs = s.log
@@ -494,7 +502,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const wd = confirmWithdraw
       ? `<div class="ask"><p><b>撤収</b> BC を撤去して作戦を終えます。山に残したテント・物資はゴミになり、来年の協賛金が減ります。よいですか。</p><div class="row"><button type="button" data-wdok="1">撤収する</button><button type="button" class="quiet" data-wdno="1">やめる</button></div></div>`
       : '';
-    app.innerHTML = `${wd}${s.asks.length ? `<div class="asks">${s.asks.map(askBox).join('')}</div>` : ''}<div class="op"><div>${mapSvg()}<ol class="log">${logs}</ol></div>
+    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${s.asks.length ? `<div class="asks">${s.asks.map(askBox).join('')}</div>` : ''}<div class="op"><div>${mapSvg()}<ol class="log">${logs}</ol></div>
       <div class="side"><div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
   }
   function clockAt(min: number): string {
@@ -505,6 +513,28 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return c.replace(/^\d+月/, '');
   }
 
+  /** 遠征の記録(試遊の調べ用。手本には無い)を文にする */
+  function logText(): string {
+    const when = (min: number) => `${day(min)}日目 ${Math.floor(tod(min) / 60)}:${String(tod(min) % 60).padStart(2, '0')}`;
+    const lines = [...s.log, ...uiLog].sort((a, b) => a.min - b.min).map((x) => `${when(x.min)} ${x.text}`);
+    const teams = s.teams.map(
+      (t) => `${teamName(s, t)} ${t.members.length}人 ${where(t)} ${doing(t)} 荷 ${STOCK_KEYS.filter((k) => t.goods[k]).map((k) => `${STOCK_NAME(k)}${t.goods[k]}`).join(' ') || 'なし'}`,
+    );
+    return [`${m.name} 遠征の記録(シード ${s.seed}・${s.month}月・${pname(s.bc)})`, '--- 記録 ---', ...lines, '--- いまの隊 ---', ...teams].join('\n');
+  }
+  async function copyLog(): Promise<void> {
+    const text = logText();
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = `${text.split('\n').length}行をコピーした`;
+      logShown = '';
+    } catch {
+      copied = 'コピーできないので、下の欄から選んでコピー';
+      logShown = text;
+    }
+    render();
+  }
+
   function stop(): void {
     running = false;
     clearTimeout(timer);
@@ -513,12 +543,16 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   function delay(): number {
     const h = tod(s.min) / 60;
     const night = h >= 18 || h < 5;
-    const active = s.teams.some((u) => u.order && !u.bivouac && !u.lost);
+    const active = s.teams.some((u) => u.order && !u.bivouac && !u.shelter && !u.lost);
     return STEP_MS[speed] / (night && !active ? NIGHT_X : 1);
   }
   function step(): void {
     const n = runUntilStop(s, 1);
-    if (!n || s.asks.length) stop();
+    if (!n || s.asks.length) {
+      // 作業の報告でない無線だけで止まったときは、返事のあと自動で再開する(U 2026-12-23)
+      autoResume = s.asks.length > 0 && s.asks.every((a) => NOTICE.includes(a.kind));
+      stop();
+    }
     render();
     if (running) timer = window.setTimeout(step, delay());
   }
@@ -528,7 +562,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-speed],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next]');
+    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next]');
     if (!el) return;
     const d = el.dataset;
     if (d.next && s.ended && onNext) {
@@ -538,6 +572,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     }
     const t = team(s, sel)!;
     msg = '';
+    copied = '';
     if (d.oxy !== undefined) act(d.oxy === '1' ? useOxygen(s, t.id, 1) : stopOxygen(s, t.id));
     else if (d.wd) {
       stop();
@@ -559,7 +594,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       } catch {
         // 保存できなくても遊べる
       }
-    } else if (d.run) {
+    } else if (d.copylog) void copyLog();
+    else if (d.run) {
+      autoResume = false;
       if (running) stop();
       else if (!s.asks.length) {
         running = true;
@@ -621,17 +658,29 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       else if (d.o === 'stop') act(orderStop(s, t.id));
     } else if (d.ans !== undefined && d.a) {
       const a = s.asks[Number(d.ans)];
+      if (a) uiLog.push({ min: s.min, text: `返事「${ANSWER_TEXT[d.a as keyof typeof ANSWER_TEXT]}」` });
       act(answer(s, Number(d.ans), d.a as Parameters<typeof answer>[2]));
       // 「別の地点を探査させる」: その隊で、探査を始める地点を地図で選ぶ(S221)
       if (d.a === 'other' && a?.team) {
         sel = a.team;
         picking = 'scout';
       }
-    } else if (d.lead) act(setLeader(s, t.id, d.lead));
-    else if (d.split) {
+      if (autoResume && !s.asks.length && !s.ended) {
+        autoResume = false;
+        running = true;
+        timer = window.setTimeout(step, delay());
+      }
+    } else if (d.lead) {
+      act(setLeader(s, t.id, d.lead));
+      uiLog.push({ min: s.min, text: `編成: リーダーを${member(s, d.lead).name}に` });
+    } else if (d.split) {
       const r = newTeam(s, t.id, [d.split]);
       act(r);
-    } else if (d.to && d.mb) act(moveMember(s, d.mb, d.to));
+      if (r.ok) uiLog.push({ min: s.min, text: `編成: ${member(s, d.split).name}を新しい隊に` });
+    } else if (d.to && d.mb) {
+      act(moveMember(s, d.mb, d.to));
+      uiLog.push({ min: s.min, text: `編成: ${member(s, d.mb).name}を${teamName(s, team(s, d.to)!)}へ` });
+    }
     else if (d.form) form = d.form as typeof form;
     else if (d.g && d.n) {
       // 入れた数だけ動かす。持っている数・置いてある数より多ければ、あるだけ
@@ -639,7 +688,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       const sign = Number(d.n);
       const have = sign > 0 ? (s.stock[t.at]?.[k] ?? 0) : t.goods[k];
       const n = Math.min(have, Math.max(1, gcount[k] ?? 1));
-      act(moveGoods(s, t.id, 'here', k, sign * n));
+      const r = moveGoods(s, t.id, 'here', k, sign * n);
+      act(r);
+      if (r.ok) uiLog.push({ min: s.min, text: `${teamName(s, t)}: ${STOCK_NAME(k)}を${n}個${sign > 0 ? '積んだ' : '置いた'}` });
     }
     render();
     if (d.jump) document.getElementById('goods')?.scrollIntoView({ block: 'start', behavior: 'smooth' });

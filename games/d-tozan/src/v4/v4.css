@@ -128,3 +128,5 @@ td.k, td.wrap { white-space: normal; min-width: 14em; }
 .legend .lg.work { border-top: 6px solid var(--blue); border-radius: 3px; }
 .tag.work { background: var(--blue); color: #fff; border-color: var(--blue); }
 .tag.work.part { background: transparent; color: var(--blue); }
+
+.logdump { width: 100%; box-sizing: border-box; font-size: 12px; }

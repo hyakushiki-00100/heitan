@@ -46,6 +46,10 @@ export const RULES = {
   /** この風速(m/s)以上で目に見えて遅くなる(S27。手本どおり)。倍率は仮 */
   windSlow: 25,
   windSlowRate: 0.5,
+  /** 安全を確保した隊は、風がこれより弱まると再開する(仮) */
+  windResume: 22,
+  /** 風の時間ごとの変わり方(手本は時間ごとに変わる。U 2026-12-23。幅と型は仮): 3時間おきの値を1 ± windSwing にして間をつなぐ */
+  windSwing: 0.35,
   /** この風速以上で体力(持久力)の減りが増える(S27。境目と増え方は仮) */
   windTire: 15,
   windTireRate: 1.5,
@@ -347,6 +351,8 @@ export interface Team {
   force: boolean;
   /** ビバーク中(S26)。朝まで */
   bivouac: boolean;
+  /** 強風で安全を確保して中断中(命令は残る)。風が弱まると自分で再開する(U 2026-12-23) */
+  shelter: boolean;
   /** 「撤退したい」に「強行してくれ」と答えた日(その日はもう聞かない。仮) */
   pushedDay: number;
   /** 移動・作業が長引いて「撤退したい」と言った日(その日は二度言わない) */
@@ -465,7 +471,7 @@ export const weatherNow = (s: RunState): Weather => s.weather[day(s.min) - 1] ??
 export function tempAt(s: RunState, point: string): number {
   return Math.round(tempAtAlt(s, pointOf(s.mountain, point).alt));
 }
-const tempAtAlt = (s: RunState, alt: number): number => (MONTH_TEMP[s.month] ?? 0) - (6.5 * (alt - 4000)) / 1000 + WEATHER_RULES[weatherNow(s).kind].temp - coldAt(s.mountain, alt);
+const tempAtAlt = (s: RunState, alt: number): number => (MONTH_TEMP[s.month] ?? 0) - (6.5 * (alt - 4000)) / 1000 + WEATHER_RULES[weatherNow(s).kind].temp - coldAt(s.mountain, alt) - RULES.coldNight * nightness(s.min);
 /** 雪の山の上の方の寒さ(S171「7000m 付近から寒く凍傷になりやすい」。式は仮) */
 export const coldAt = (m: TMountain, alt: number): number => (m.cold && alt > m.cold.above ? m.cold.drop * Math.min(1, (alt - m.cold.above) / 500) : 0);
 /** 天気が悪い(雪・大雪・吹雪)か */
@@ -473,7 +479,22 @@ export const snowy = (s: RunState): boolean => SNOWY.includes(weatherNow(s).kind
 /** 風速(m/s)。その日の基準 × 地点の風の当たり方(S41・S48・S182)。式は仮 */
 export function windAt(s: RunState, point: string): number {
   const base = s.windDay[day(s.min) - 1] ?? 0;
-  return Math.round(base * (0.5 + pointOf(s.mountain, point).wind));
+  return Math.round(base * windHour(s.seed, s.min) * (0.5 + pointOf(s.mountain, point).wind));
+}
+/** その時刻の風の倍率。1時間ごとに変わる(乱数の状態は使わないので、ほかの結果は変わらない) */
+function windHour(seed: number, min: number): number {
+  const hour = Math.floor(min / 60);
+  const knot = Math.floor(hour / 3);
+  const at = (k: number) => new Rng(seed * 100003 + k * 7919 + 1).next() * 2 - 1;
+  const f = (hour - knot * 3) / 3;
+  return 1 + RULES.windSwing * (at(knot) * (1 - f) + at(knot + 1) * f);
+}
+/** 夜の冷え込みの割合(0=昼、1=夜)。5時から9時に向けて暖まり、15時から19時に向けて冷える(仮) */
+function nightness(min: number): number {
+  const h = Math.floor(tod(min) / 60);
+  if (h >= 19 || h < 5) return 1;
+  if (h < 9) return (9 - h) / 4;
+  return h <= 15 ? 0 : (h - 15) / 4;
 }
 
 // ---------------- 始める ----------------
@@ -530,6 +551,7 @@ export function startRun(plan: Plan, seed: number, carry?: Knowledge): RunState 
     goods: noStock(),
     force: false,
     bivouac: false,
+    shelter: false,
     pushedDay: 0,
     overdueDay: 0,
     eating: 0,
@@ -675,7 +697,7 @@ export function newTeam(s: RunState, from: string, ids: string[]): R & { team?: 
   const leader = ids.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
   const cap = leadCap(member(s, leader).stats.lead);
   if (ids.length > cap) return NO(`統率が足りない(${member(s, leader).name}が率いられるのは${cap}人まで)`);
-  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, windDay: 0, chatDay: 0, hungryAt: -Infinity, oxyLeft: 0, oxyN: 0 };
+  const t: Team = { ...src, id: `t${s.nextTeam}`, n: s.nextTeam, leader, members: [...ids], goods: noStock(), path: [], order: null, pushedDay: 0, overdueDay: 0, eating: 0, shelter: false, windDay: 0, chatDay: 0, hungryAt: -Infinity, oxyLeft: 0, oxyN: 0 };
   s.nextTeam++;
   src.members = src.members.filter((id) => !ids.includes(id));
   if (!src.members.includes(src.leader)) src.leader = src.members.reduce((a, b) => (member(s, b).stats.lead > member(s, a).stats.lead ? b : a));
@@ -837,6 +859,7 @@ function give(s: RunState, t: Team, o: Order): R {
 }
 function start(s: RunState, t: Team, o: Order): void {
   t.order = o;
+  t.shelter = false;
   t.bivouac = false;
   if (o.kind === 'attack') {
     // アタック開始の無線(S227。手本「ただいまから、アタックを開始します」。文は自作)
@@ -1443,8 +1466,8 @@ export function answer(s: RunState, i: number, a: Answer): R {
     } else t.bivouac = true;
   }
   if (ask.kind === 'wind' && t && a === 'shelter') {
-    t.order = null;
-    t.path = [];
+    // 命令は残して中断する。風が弱まると再開する(U 2026-12-23: 手本では自分で再開していた)
+    t.shelter = true;
     log(s, `${teamName(s, t)}: その場で安全を確保して待つ`);
   }
   if (ask.kind === 'mild' && t && a === 'amsrest') orderStop(s, t.id);
@@ -1496,7 +1519,7 @@ export function answer(s: RunState, i: number, a: Answer): R {
 
 // ---------------- 1刻み進める ----------------
 /** 睡眠不足で昼まで眠ったまま(S138)のあいだは動かない */
-const moving = (t: Team, now = Infinity) => !!t.order && !t.eating && !t.bivouac && !t.lost && !(now < t.sleepUntil);
+const moving = (t: Team, now = Infinity) => !!t.order && !t.eating && !t.bivouac && !t.shelter && !t.lost && !(now < t.sleepUntil);
 
 /** 地形の速さ: いま歩いているつながりの地形(S40)。壁は登壁が効く(S39)。工作が済んでいれば速い(S55) */
 function terrainRate(s: RunState, t: Team): number {
@@ -1889,8 +1912,8 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
   const wasBad = ms.filter((m) => sickLv(m) >= 2 && !m.out).length;
   // 凍傷の寒さ(S114・S127・S236): 気温(高さ・月・天気)+夜と朝の冷え込み+風。テントの中は風がなく暖かい
   const inTent = !walked && sheltered(s, t);
-  const chill = isDark(s) || tod(s.min) < 10 * 60 ? RULES.coldNight : 0;
-  const cold = -tempAtAlt(s, alt) + chill + (inTent ? -RULES.fbTent : RULES.coldWind * windAt(s, t.on ? t.on.from : t.at));
+  // 夜と朝の冷え込みは気温(tempAtAlt)に入っている
+  const cold = -tempAtAlt(s, alt) + (inTent ? -RULES.fbTent : RULES.coldWind * windAt(s, t.on ? t.on.from : t.at));
   const bivouac = !walked && !inTent && (t.bivouac || sleeping);
   const atBC = t.at === s.bc && !t.on;
   for (const m of ms) {
@@ -2603,6 +2626,16 @@ export function tick(s: RunState): boolean {
       t.overdueDay = d;
       s.asks.push({ kind: 'dusk', team: t.id });
       log(s, `${teamName(s, t)}: 「撤退したい」`);
+    }
+  }
+  // 安全を確保した隊は、風が弱まると自分で再開する(U 2026-12-23)
+  for (const t of s.teams) {
+    if (!t.shelter) continue;
+    if (!t.order) t.shelter = false;
+    else if (windAt(s, t.on ? t.on.from : t.at) < RULES.windResume) {
+      t.shelter = false;
+      t.windDay = 0;
+      log(s, `${teamName(s, t)}: 風が収まったので再開する`);
     }
   }
   // 強風で行動が困難(S109・S226): 動いている隊が windSlow 以上の風に当たると、その日に一度だけ言ってくる

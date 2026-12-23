@@ -112,6 +112,7 @@ describe('天気の種類と月', () => {
   it('S207 気温: 高いほど寒い。雪の日は寒い。6月の BC(4380m)で10℃前後', () => {
     const s = setup();
     setWeather(s, ['晴']);
+    s.min = 12 * 60; // 昼(朝は冷える。2026-12-23 時間ごとの気温)
     expect(tempAt(s, 'BCS')).toBeGreaterThan(5);
     expect(tempAt(s, 'BCS')).toBeLessThan(15);
     expect(tempAt(s, 'SUM')).toBeLessThan(tempAt(s, 'BCS'));
@@ -167,7 +168,7 @@ describe('天気の効き方', () => {
       expect(ask.kind).toBe('wind');
       expect(answersFor('wind')).toEqual(['shelter', 'push']);
       answer(s, 0, a);
-      if (a === 'shelter') expect(t.order).toBeNull();
+      if (a === 'shelter') expect(t.shelter).toBe(true);
       else {
         expect(t.order).not.toBeNull();
         // その日はもう言わない
