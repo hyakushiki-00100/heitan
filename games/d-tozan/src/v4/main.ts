@@ -28,6 +28,7 @@ import {
   startProblems, rankOf } from '../../../../packages/core/src/tozan/plan';
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
+import { terrainImage } from './terrain';
 import { type RunState, startRun } from '../../../../packages/core/src/tozan/run';
 import { type Campaign, type YearRecord, bcCounts, closeYear, evaluationOf, firstSummit, openMountains, isCampaign, newCampaign, planOf, recruit, rename, upgradeCampaign, yearsOf } from '../../../../packages/core/src/tozan/campaign';
 import { awardsOf, clipOf, counts, titleOf } from '../../../../packages/core/src/tozan/record';
@@ -208,7 +209,7 @@ function planMap(bcId: string | null): string {
     g += `<g data-bc="${b.id}" style="cursor:pointer"><rect x="${x - 16}" y="${y - 16}" width="32" height="32" rx="6" fill="${on ? 'var(--ink)' : 'var(--bg)'}" stroke="var(--ink)" stroke-width="4"/>`;
     g += `<text x="${x + 22}" y="${y + 8}">${esc(b.name)} ${pointOf(mountain, b.id).alt}m</text></g>`;
   }
-  return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(mountain.name)}の俯瞰図">${g}</svg>`;
+  return `<svg class="map" viewBox="0 0 ${S} ${S}" role="img" aria-label="${esc(mountain.name)}の俯瞰図">${terrainImage(mountain)}${g}</svg>`;
 }
 
 /** P2 計画1: 山と BC */
