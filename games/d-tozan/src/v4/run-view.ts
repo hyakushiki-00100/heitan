@@ -89,10 +89,10 @@ function loadSpeed(): Speed {
 const PICK_HELP = {
   move: '地図で行き先を選んでください(分かっている道でつながった地点だけ)。',
   campmove: '地図で行き先のキャンプを選んでください(帰還先は変わりません)。',
-  home: '地図で帰還先のキャンプを選んでください。',
+  sethome: '地図で帰還先のキャンプを選んでください。',
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
-  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(半日かかります)。張れる数は地点の窓の「設置/最大」で分かります。',
+  camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(1張につき1時間かかります)。張れる数は地点の窓の「設置/最大」で分かります。',
   tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください。',
   tentDel: '撤去するテントの数を決めて、地図でキャンプを選んでください。撤去したテントは隊が持ちます。',
   level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。',
@@ -100,6 +100,10 @@ const PICK_HELP = {
   carry2: '地図で行き先を選んでください。着いたら止まって次の指示を待ちます(置く数は着いてから)。',
 } as const;
 type Pick = keyof typeof PICK_HELP;
+type View = 'near' | 'all' | 'zoom';
+const VIEWS: Record<View, string> = { near: 'いまの範囲', all: '山全体', zoom: '隊を拡大' };
+const MENUS = { route: 'ルート', carry: '運搬', camp: 'キャンプ', move: '移動', special: '特殊' } as const;
+type Menu = keyof typeof MENUS;
 /** 数を決める命令 */
 const NEEDS_COUNT: Pick[] = ['camp', 'tentAdd', 'tentDel', 'level', 'carry'];
 
@@ -114,8 +118,12 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   const uiLog: { min: number; text: string }[] = [];
   let copied = '';
   let logShown = '';
-  /** 地図の範囲: いまの範囲 / 山全体 */
-  let view: 'near' | 'all' = 'near';
+  /** 地図の範囲: いまの範囲 / 山全体 / 選んでいる隊のまわりを拡大 */
+  let view: View = 'near';
+  /** 開いている命令の分類(手本の5分類: ルート・運搬・キャンプ・移動・特殊) */
+  let menu: Menu | null = null;
+  /** 描き直した後に見せる所 */
+  let jump = '';
   /** 地図で行き先を選んでいる命令 */
   let picking: Pick | null = null;
   /** 編成の画面(S245): 隊員を移す画面と物資を移す画面を分ける(手本どおり) */
@@ -172,31 +180,43 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   }
 
   // ---------- 地図 ----------
+  const xy = (id: string) => {
+    const p = pointOf(m, id);
+    return [40 + p.x * 920, 40 + p.y * 920] as const;
+  };
+  /** 隊の地図上の位置(道の途中なら進んだ分だけ) */
+  function teamXY(t: Team): readonly [number, number] {
+    const [x, y] = xy(t.on ? t.on.from : t.at);
+    if (!t.on) return [x, y];
+    const [x2, y2] = xy(t.on.to);
+    const L = Math.hypot(pointOf(m, t.on.to).x - pointOf(m, t.on.from).x, pointOf(m, t.on.to).y - pointOf(m, t.on.from).y) * m.scale;
+    const f = Math.min(1, t.on.m / Math.max(1, Math.hypot(L, pointOf(m, t.on.to).alt - pointOf(m, t.on.from).alt)));
+    return [x + (x2 - x) * f, y + (y2 - y) * f];
+  }
+
   /** 地図の表示範囲と、画面の 1px が地図の何単位か。いまの範囲は、分かっている道と隊が入るように寄せる */
   function frame(): { x: number; y: number; w: number; h: number; u: number } {
     const narrow = window.innerWidth <= 860;
-    const room = Math.min(window.innerWidth, 1280) - 32;
+    const room = Math.min(window.innerWidth, 1600) - 32;
     const W = narrow ? room : room - 394;
     const H = narrow ? W * 1.15 : W * 0.78;
-    const ids = view === 'near' ? [...shownPoints()] : m.points.map((p) => p.id);
-    const xs = ids.map((id) => 40 + pointOf(m, id).x * 920);
-    const ys = ids.map((id) => 40 + pointOf(m, id).y * 920);
-    const bw = Math.max(view === 'near' ? 220 : 1, Math.max(...xs) - Math.min(...xs));
-    const bh = Math.max(view === 'near' ? 220 : 1, Math.max(...ys) - Math.min(...ys));
-    // 左に地点の名、右に隊の札、下に無線の分の余白を空ける
-    // PC は下端に無線を重ねるので、その分をいつも空けておく(来るたびに地図が動かないように)
-    const under = narrow ? 0 : 110;
-    const k = Math.min((W - (view === 'near' ? 190 : 60)) / bw, (H - under - (view === 'near' ? 100 : 40)) / bh);
+    let spots: (readonly [number, number])[];
+    if (view === 'zoom') spots = [teamXY(team(s, sel) ?? s.teams[0]!)];
+    else spots = (view === 'near' ? [...shownPoints()] : m.points.map((p) => p.id)).map(xy);
+    const xs = spots.map((p) => p[0]);
+    const ys = spots.map((p) => p[1]);
+    const least = view === 'near' ? 220 : view === 'zoom' ? 150 : 1;
+    const bw = Math.max(least, Math.max(...xs) - Math.min(...xs));
+    const bh = Math.max(least, Math.max(...ys) - Math.min(...ys));
+    // 左に地点の名、右に隊の札の余白を空ける
+    const k = Math.min((W - (view === 'all' ? 60 : 190)) / bw, (H - (view === 'all' ? 40 : 100)) / bh);
     const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
-    const cy = (Math.max(...ys) + Math.min(...ys)) / 2 + under / 2 / k;
+    const cy = (Math.max(...ys) + Math.min(...ys)) / 2;
     return { x: cx - W / k / 2, y: cy - H / k / 2, w: W / k, h: H / k, u: 1 / k };
   }
 
   function mapSvg(): string {
-    const P = (id: string) => {
-      const p = pointOf(m, id);
-      return [40 + p.x * 920, 40 + p.y * 920] as const;
-    };
+    const P = xy;
     const f0 = frame();
     const u = f0.u;
     const k = known();
@@ -240,27 +260,59 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       g += '</g>';
     }
     // 隊の札は地点から引き出し線で右にずらす(どの地点にいるか分かるように)。近い隊どうしは下へ並べる
-    const placed: { x: number; y: number }[] = [];
+    const placed: { x: number; y: number; w: number }[] = [];
+    const spots = [...shownPoints()].map(P);
+    // 地名の文字も隠さない
+    for (const id of shownPoints()) {
+      const p = pointOf(m, id);
+      if (!p.name && !s.camps.includes(id)) continue;
+      const [px, py] = P(id);
+      const w = `${p.name ?? ''} ${p.alt}m`.length * 9 * u;
+      placed.push({ x: px - 13 * u - w, y: py - 12 * u, w });
+    }
     for (const t of s.teams) {
-      let [x, y] = P(t.on ? t.on.from : t.at) as readonly [number, number];
-      if (t.on) {
-        const [x2, y2] = P(t.on.to);
-        const L = Math.hypot(pointOf(m, t.on.to).x - pointOf(m, t.on.from).x, pointOf(m, t.on.to).y - pointOf(m, t.on.from).y) * m.scale;
-        const f = Math.min(1, t.on.m / Math.max(1, Math.hypot(L, pointOf(m, t.on.to).alt - pointOf(m, t.on.from).alt)));
-        [x, y] = [x + (x2 - x) * f, y + (y2 - y) * f];
-      }
+      const [x, y] = teamXY(t);
       const name = teamName(s, t);
       const w = (name.length * 12 + 16) * u;
-      const side = x + 30 * u + w > f0.x + f0.w ? -1 : 1;
-      const tx = side > 0 ? x + 28 * u : x - 28 * u - w;
-      let ty = y - 30 * u;
-      while (placed.some((q) => Math.abs(q.x - tx) < w && Math.abs(q.y - ty) < 27 * u)) ty += 28 * u;
-      placed.push({ x: tx, y: ty });
+      // 札は地点の印と他の札を隠さない場所に置く: 右上 → 右下 → 左 → さらに離す
+      const free = (tx: number, ty: number) =>
+        tx >= f0.x && tx + w <= f0.x + f0.w &&
+        !spots.some(([px, py]) => px > tx - 12 * u && px < tx + w + 12 * u && py > ty - 12 * u && py < ty + 36 * u) &&
+        !placed.some((q) => tx < q.x + q.w && q.x < tx + w && Math.abs(q.y - ty) < 27 * u);
+      const tries: [number, number][] = [];
+      for (const far of [28, 60, 96])
+        for (const dy of [-30, 8, -58, 36, -86, 64]) tries.push([x + far * u, y + dy * u], [x - far * u - w, y + dy * u]);
+      const [tx, ty] = tries.find(([a, b]) => free(a, b)) ?? [x + 28 * u, y - 30 * u];
+      const side = tx > x ? 1 : -1;
+      placed.push({ x: tx, y: ty, w });
       // 迷走中の隊は半透明で描く(S237)
-      g += `<g data-tm="${t.id}" style="cursor:pointer"${t.lost ? ' opacity=".4"' : ''}>${line([x, y], [side > 0 ? tx : tx + w, ty + 12 * u], 'var(--ink)', 1.5)}<circle cx="${x}" cy="${y}" r="${3.5 * u}" fill="var(--ink)"/><rect x="${tx}" y="${ty}" width="${w}" height="${24 * u}" rx="${4 * u}" fill="${t.id === sel ? 'var(--red)' : 'var(--ink)'}" stroke="var(--halo)" stroke-width="${2 * u}"/><text x="${tx + 8 * u}" y="${ty + 16.5 * u}" style="fill:#fff;stroke:none">${esc(name)}</text></g>`;
+      // 引き出し線と点は押せなくする(下の地点が押せるように)。地点を選んでいる間は札も押せなくする
+      g += `<g data-tm="${t.id}" style="cursor:pointer"${picking ? ' pointer-events="none"' : ''}${t.lost ? ' opacity=".4"' : ''}>${line([x, y], [side > 0 ? tx : tx + w, ty + 12 * u], 'var(--ink)', 1.5, 'pointer-events="none"')}<circle cx="${x}" cy="${y}" r="${3.5 * u}" fill="var(--ink)" pointer-events="none"/><rect x="${tx}" y="${ty}" width="${w}" height="${24 * u}" rx="${4 * u}" fill="${t.id === sel ? 'var(--red)' : 'var(--ink)'}" stroke="var(--halo)" stroke-width="${2 * u}"/><text x="${tx + 8 * u}" y="${ty + 16.5 * u}" style="fill:#fff;stroke:none">${esc(name)}</text></g>`;
     }
     return `<svg class="map topo" style="--u:${u}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }
+
+  // ---------- 命令(手本の5分類。開いた分類の命令だけを出す) ----------
+  function orderMenu(t: Team): string {
+    const btn = (o: string, label: string, on = false, more = '') => `<button type="button" data-o="${o}" class="${on ? 'on' : ''}" ${more}>${label}</button>`;
+    const pk = (o: Pick, label: string) => btn(o, label, picking === o);
+    const items: Record<Menu, () => string[]> = {
+      route: () => [pk('scout', '探査…'), pk('work', '工作…'), ...(s.roads.some((r) => !r.confirmed) ? [btn('roads', '確定…')] : [])],
+      carry: () => [btn('carry', '運搬…', picking === 'carry' || picking === 'carry2'), btn('goods', '荷を積む・置く…', false, canForm(t) ? '' : 'disabled')],
+      camp: () => [pk('sethome', '帰還先変更…'), pk('level', '整地工作…'), pk('camp', 'キャンプ設営…'), pk('tentAdd', 'テント増設…'), pk('tentDel', 'テント撤去…')],
+      move: () => [btn('home', '帰還'), btn('bc', 'BC帰還'), pk('campmove', 'キャンプ移動…'), pk('move', '移動…'), btn('stop', '停止', false, t.order ? '' : 'disabled')],
+      special: () => [
+        ...(summitConfirmed(s) ? [btn('attack', 'アタック')] : []),
+        ...(s.teams.length > 1 ? [btn('join', '合流…', joining)] : []),
+        ...(s.teams.some((u) => u !== t && u.lost) ? [btn('search', '捜索…', searching)] : []),
+        btn('withdraw', '撤収…', false, allHome() && !s.asks.length ? '' : 'disabled title="全隊が BC に戻ってから"'),
+      ],
+    };
+    const cats = (Object.keys(MENUS) as Menu[]).map((k) => `<button type="button" data-menu="${k}" class="${menu === k ? 'on' : ''}">${MENUS[k]}</button>`).join('');
+    return `<div class="orders cats">${cats}</div>${menu ? `<div class="orders sub">${items[menu]().join('')}</div>` : ''}`;
+  }
+  // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(S156。扱いは仮)
+  const allHome = () => s.teams.every((u) => (!u.on && u.at === s.bc && !u.order) || teamMembers(s, u).every((x) => x.out));
 
   // ---------- 隊の窓(S18・S208) ----------
   function teamBox(t: Team): string {
@@ -290,7 +342,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         const n = gcount[k] ?? 1;
         // 数と「積む」「置く」は品の下の行に出す(狭い画面でも切れないように)
         const ctl = editing
-          ? `<tr class="gctl"><td colspan="3"><input type="number" min="1" max="999" value="${n}" data-gc="${k}" inputmode="numeric" aria-label="${STOCK_NAME(k)}の数"><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button><button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && camp ? '' : 'disabled'} title="${camp ? '' : '物資を置けるのはキャンプだけ'}">置く</button></td></tr>`
+          ? `<tr class="gctl"><td colspan="3"><input type="number" min="1" max="999" value="${n}" data-gc="${k}" inputmode="numeric" aria-label="${STOCK_NAME(k)}の数"><button type="button" class="small" data-g="${k}" data-n="1" ${here?.[k] ? '' : 'disabled'}>積む</button><button type="button" class="small" data-g="${k}" data-n="-1" ${t.goods[k] && camp ? '' : 'disabled'} title="${camp ? '' : '物資を置けるのはキャンプだけ'}">置く</button><button type="button" class="small quiet" data-g="${k}" data-n="1" data-all="1" ${here?.[k] ? '' : 'disabled'}>全部積む</button><button type="button" class="small quiet" data-g="${k}" data-n="-1" data-all="1" ${t.goods[k] && camp ? '' : 'disabled'}>全部置く</button></td></tr>`
           : '';
         // 登攀・登壁セットは1つで 50m 工作できる(S72)。隊の数で何 m 分かを添える
         const reach = (k === 'rope' || k === 'wall') && t.goods[k] ? `<br><span class="k">隊の荷で約${t.goods[k] * KIT_M}m 工作できる</span>` : '';
@@ -314,34 +366,11 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ]
         .map(([name, v]) => `<div><dt>${name}</dt><dd>${v}</dd></div>`)
         .join('')}</dl>
-      <p class="k">${t.order ? `いまの速さ ${Math.round(speedNow(s, t))}m/時 ` : ''}${busy ? '' : `<button type="button" class="small" data-form="goods" data-jump="1">荷を積む・置く…</button>`}</p>
+      ${t.order ? `<p class="k">いまの速さ ${Math.round(speedNow(s, t))}m/時</p>` : ''}
       ${ab.speedLoaded < RULES.speedWarn ? `<p class="warn">速度が${RULES.speedWarn}を切っています。荷を減らすと速くなります。</p>` : ''}
       ${over ? `<p class="warn">人数が統率の上限(${ab.leadCap}人)を超えています。帰還・BC帰還・停止だけできます。編成で隊を分けてください。</p>` : ''}
       <h3>命令</h3>
-      <div class="orders"><span class="k">移動</span>
-        <button type="button" data-o="move" class="${picking === 'move' ? 'on' : ''}">移動…</button>
-        <button type="button" data-o="home">帰還</button>
-        <button type="button" data-o="bc">BC帰還</button>
-        <button type="button" data-o="campmove" class="${picking === 'campmove' ? 'on' : ''}">キャンプ移動…</button>
-      </div>
-      <div class="orders"><span class="k">作業</span>
-        <button type="button" data-o="scout" class="${picking === 'scout' ? 'on' : ''}">探査…</button>
-        <button type="button" data-o="work" class="${picking === 'work' ? 'on' : ''}">工作…</button>
-        <button type="button" data-o="carry" class="${picking === 'carry' || picking === 'carry2' ? 'on' : ''}">運搬…</button>
-        <button type="button" data-o="stop" ${t.order ? '' : 'disabled'}>停止</button>
-      </div>
-      <div class="orders"><span class="k">拠点</span>
-        <button type="button" data-o="camp" class="${picking === 'camp' ? 'on' : ''}">キャンプ設営…</button>
-        <button type="button" data-o="tentAdd" class="${picking === 'tentAdd' ? 'on' : ''}">テント増設…</button>
-        <button type="button" data-o="tentDel" class="${picking === 'tentDel' ? 'on' : ''}">テント撤去…</button>
-        <button type="button" data-o="level" class="${picking === 'level' ? 'on' : ''}">整地工作…</button>
-      </div>
-      <div class="orders"><span class="k">隊</span>
-        <button type="button" data-o="join" class="${joining ? 'on' : ''}" ${s.teams.length > 1 ? '' : 'disabled'}>合流…</button>
-        <button type="button" data-o="search" class="${searching ? 'on' : ''}" ${s.teams.some((u) => u !== t && u.lost) ? '' : 'disabled title="迷走している隊がない"'}>捜索…</button>
-        <button type="button" data-o="sethome" class="${picking === 'home' ? 'on' : ''}">帰還先変更…</button>
-        <button type="button" data-o="attack" ${summitConfirmed(s) ? '' : 'disabled title="頂上までのルートが確定していない"'}>アタック</button>
-      </div>
+      ${orderMenu(t)}
       ${joining ? `<div class="pick"><p class="k">合流する相手の隊を選んでください。相手のいる地点へ行って1つの隊になります(道の途中の隊には合流できない)。</p><p>${s.teams
         .filter((u) => u !== t)
         .map((u) => `<button type="button" class="small" data-join="${u.id}" ${u.on ? 'disabled' : ''}>${teamName(s, u)}(${esc(where(u))})</button>`)
@@ -411,7 +440,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         ${r.confirmed ? `<span class="tag">確定</span>${workTag(r.links)}` : `<button type="button" class="small" data-cf="${r.id}">確定</button>`}<br><span class="k">${esc(roadText(s, r))}</span></li>`,
       )
       .join('');
-    return `<h3>見つけた道</h3><ul class="roads">${rows}</ul>`;
+    return `<h3 id="roads">見つけた道</h3><ul class="roads">${rows}</ul>`;
   }
 
   /** テントの数(S77・S246): 「設置 N/最大 M」。張れる上限は最初から見える(手本の地点の窓)。BC は張ってある数だけ */
@@ -534,13 +563,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${resultView()}`;
       return;
     }
-    // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(S156。扱いは仮)
-    const allHome = s.teams.every((u) => (!u.on && u.at === s.bc && !u.order) || teamMembers(s, u).every((x) => x.out));
     top.innerHTML = `<span class="clock">${clock(s)}</span><span class="wx">${weatherText()}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s ${tempAt(s, s.bc)}℃</span>
       <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
       <button type="button" data-speed="1" class="quiet" title="時間の進む速さ">${speed === 'fast' ? '速い' : '普通'}</button>
-      <button type="button" data-copylog="1" class="quiet" title="記録をコピー(試遊の調べ用)">記録コピー</button><span class="k">${esc(copied)}</span>
-      <button type="button" data-wd="1" class="quiet" ${allHome && !s.asks.length ? '' : 'disabled title="全隊が BC に戻ってから"'}>撤収…</button>`;
+      <button type="button" data-copylog="1" class="quiet" title="記録をコピー(試遊の調べ用)">記録コピー</button><span class="k">${esc(copied)}</span>`;
     const tabs = s.teams.map((u) => `<button type="button" data-tm="${u.id}" class="${u.id === sel ? 'on' : 'quiet'}">${teamName(s, u)}</button>`).join('');
     const logs = s.log
       .slice(-60)
@@ -550,13 +576,16 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const wd = confirmWithdraw
       ? `<div class="ask"><p><b>撤収</b> BC を撤去して作戦を終えます。山に残したテント・物資はゴミになり、来年の協賛金が減ります。よいですか。</p><div class="row"><button type="button" data-wdok="1">撤収する</button><button type="button" class="quiet" data-wdno="1">やめる</button></div></div>`
       : '';
-    // 無線は PC では地図の下端に重ねる。スマホと、地図で地点を選んでいる間は、地図を隠さないように上に出す
-    const over = !picking && window.innerWidth > 860;
-    const radio = s.asks.length ? `<div class="asks${over ? ' over' : ''}">${s.asks.map(askBox).join('')}</div>` : '';
-    const views = (['near', 'all'] as const).map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}">${v === 'near' ? 'いまの範囲' : '山全体'}</button>`).join('');
-    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${over ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}</div>${over ? radio : ''}</div>
+    // 無線は地図を隠さない場所に出す: PC は右の列の上、スマホは地図の上
+    const wide = window.innerWidth > 860;
+    const okOnly = s.asks.filter(isOkOnly).length;
+    const radio = s.asks.length
+      ? `<div class="asks">${okOnly > 1 ? `<button type="button" class="okall" data-okall="1">知らせ${okOnly}件をまとめて了解</button>` : ''}${s.asks.map(askBox).join('')}</div>`
+      : '';
+    const views = (Object.keys(VIEWS) as View[]).map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}">${VIEWS[v]}</button>`).join('');
+    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}</div></div>
       <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>確定した道 <span class="lg work"></span>工作済み <span>▲ キャンプ</span></p><ol class="log">${logs}</ol></div>
-      <div class="side"><div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
+      <div class="side">${wide ? radio : ''}<div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
   }
   function clockAt(min: number): string {
     const keep = s.min;
@@ -610,12 +639,40 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     if (running) timer = window.setTimeout(step, delay());
   }
 
+  const isOkOnly = (a: Ask) => answersFor(a.kind, a).join() === 'ok';
   function act(r: { ok: boolean; why?: string }): void {
     msg = r.ok ? '' : (r.why ?? '');
+    if (!r.ok) uiLog.push({ min: s.min, text: `できなかった: ${msg}` });
+  }
+  /** 返事の後、知らせだけで止まっていた時計を動かす */
+  function resume(): void {
+    if (!autoResume || s.asks.length || s.ended) return;
+    autoResume = false;
+    running = true;
+    timer = window.setTimeout(step, delay());
+  }
+  /** 地図を押した場所にいちばん近い地点(24px 以内) */
+  function nearestPoint(e: MouseEvent): string | null {
+    const svg = (e.target as Element).closest<SVGSVGElement>('svg.map');
+    const to = svg?.getScreenCTM();
+    if (!svg || !to) return null;
+    const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(to.inverse());
+    const u = Number(svg.style.getPropertyValue('--u'));
+    let best: string | null = null;
+    let dist = 24 * u;
+    for (const id of shownPoints()) {
+      const [x, y] = xy(id);
+      const d = Math.hypot(at.x - x, at.y - y);
+      if (d < dist) [best, dist] = [id, d];
+    }
+    return best;
   }
 
   app.onclick = top.onclick = (e) => {
-    const el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view]');
+    let el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-menu],[data-okall],[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view]');
+    // 地図の上は、印が重なっていても、押した場所にいちばん近い地点を選ぶ(隊の札を押したときは隊)
+    const near = el?.dataset.tm ? null : nearestPoint(e);
+    if (near) el = app.querySelector<SVGElement>(`svg.map [data-pt="${near}"]`) ?? el;
     if (!el) return;
     const d = el.dataset;
     if (d.next && s.ended && onNext) {
@@ -626,11 +683,23 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const t = team(s, sel)!;
     msg = '';
     copied = '';
-    if (d.oxy !== undefined) act(d.oxy === '1' ? useOxygen(s, t.id, 1) : stopOxygen(s, t.id));
-    else if (d.wd) {
+    if (d.menu) {
+      menu = menu === d.menu ? null : (d.menu as Menu);
+      picking = null;
+      joining = searching = false;
+    } else if (d.okall) {
+      for (let i = s.asks.length - 1; i >= 0; i--) if (isOkOnly(s.asks[i]!)) act(answer(s, i, 'ok'));
+      uiLog.push({ min: s.min, text: '返事「まとめて了解」' });
+      resume();
+    } else if (d.o === 'withdraw') {
       stop();
       confirmWithdraw = true;
-    } else if (d.wdno) confirmWithdraw = false;
+    } else if (d.o === 'roads') jump = 'roads';
+    else if (d.o === 'goods') {
+      form = 'goods';
+      jump = 'goods';
+    } else if (d.oxy !== undefined) act(d.oxy === '1' ? useOxygen(s, t.id, 1) : stopOxygen(s, t.id));
+    else if (d.wdno) confirmWithdraw = false;
     else if (d.wdok) {
       confirmWithdraw = false;
       act(withdraw(s));
@@ -647,7 +716,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       } catch {
         // 保存できなくても遊べる
       }
-    } else if (d.view) view = d.view === 'all' ? 'all' : 'near';
+    } else if (d.view) view = d.view as View;
     else if (d.copylog) void copyLog();
     else if (d.run) {
       autoResume = false;
@@ -673,7 +742,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
             ? orderMove(s, t.id, d.pt)
             : p === 'campmove'
               ? orderCampMove(s, t.id, d.pt)
-            : p === 'home'
+            : p === 'sethome'
               ? setHome(s, t.id, d.pt)
               : p === 'scout'
                 ? orderScout(s, t.id, d.pt)
@@ -687,11 +756,16 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
                         ? orderLevel(s, t.id, d.pt, count)
                         : orderCarry(s, t.id, carryFrom!, d.pt, carryItem, count),
         );
+      // テントの命令が通らないときは、どの地点のことかを出して、その地点の窓を開く
+      if (msg && (p === 'camp' || p === 'tentAdd' || p === 'tentDel' || p === 'level')) {
+        msg = `${pname(d.pt)}: ${msg}`;
+        pt = d.pt;
+      }
     } else if (d.pt) pt = pt === d.pt ? null : d.pt;
     else if (d.ptclose) pt = null;
     else if (d.cf) act(confirmRoad(s, d.cf));
     else if (d.o) {
-      const want = (d.o === 'sethome' ? 'home' : d.o in PICK_HELP && d.o !== 'carry2' ? d.o : null) as Pick | null;
+      const want = (d.o in PICK_HELP && d.o !== 'carry2' ? d.o : null) as Pick | null;
       if (want) picking = picking === want || (want === 'carry' && picking === 'carry2') ? null : want;
       if (want || d.o === 'cancel') joining = searching = false;
       // 数の初めの値: 持っている数(テント増設・整地)、張ってある数は地点ごとなので1、運搬は1
@@ -719,11 +793,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         sel = a.team;
         picking = 'scout';
       }
-      if (autoResume && !s.asks.length && !s.ended) {
-        autoResume = false;
-        running = true;
-        timer = window.setTimeout(step, delay());
-      }
+      resume();
     } else if (d.lead) {
       act(setLeader(s, t.id, d.lead));
       uiLog.push({ min: s.min, text: `編成: リーダーを${member(s, d.lead).name}に` });
@@ -741,13 +811,22 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       const k = d.g as keyof Stock;
       const sign = Number(d.n);
       const have = sign > 0 ? (s.stock[t.at]?.[k] ?? 0) : t.goods[k];
-      const n = Math.min(have, Math.max(1, gcount[k] ?? 1));
+      // 「全部積む」は、運べる重さまで
+      const ab = teamAbility(s, t);
+      const fits = k === 'meal' ? have : Math.floor(Math.max(0, ab.cap - ab.load) / ITEM[k].kg);
+      const n = d.all ? (sign > 0 ? Math.min(have, fits) : have) : Math.min(have, Math.max(1, gcount[k] ?? 1));
+      if (n < 1) {
+        msg = 'これ以上は重くて積めない';
+        render();
+        return;
+      }
       const r = moveGoods(s, t.id, 'here', k, sign * n);
       act(r);
       if (r.ok) uiLog.push({ min: s.min, text: `${teamName(s, t)}: ${STOCK_NAME(k)}を${n}個${sign > 0 ? '積んだ' : '置いた'}` });
     }
     render();
-    if (d.jump) document.getElementById('goods')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    if (jump) document.getElementById(jump)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    jump = '';
   };
 
   // 数と運ぶ物の入力(描き直すと消えないよう、値だけ覚える)
