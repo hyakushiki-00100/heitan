@@ -192,6 +192,15 @@ export function roadsFrom(m: TMountain, from: string, known: Set<string>): TRoad
   return out;
 }
 
+/**
+ * 探査で見つかる向きの道か(d-model-spec §5 #39): 上りの道と、まだ知らない地点へ少し下る(maxDrop m まで)「横断の道」。
+ * 知っている地点へ戻る下り(been)・大きく下る道・BC へ下りる道は見つからない
+ */
+export function scoutWay(m: TMountain, from: string, to: string, maxDrop: number, been: Set<string>): boolean {
+  const drop = pointOf(m, from).alt - pointOf(m, to).alt;
+  return drop < 0 || (drop <= maxDrop && !been.has(to) && !m.bcs.some((b) => b.id === to));
+}
+
 /** 地点の並び keys の間を、最短のつながりでたどった長さ(m)。作戦アドバイスの「予想のルート総距離」(P2・S173) */
 export function routeM(m: TMountain, keys: string[]): number {
   let sum = 0;

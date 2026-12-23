@@ -2,7 +2,7 @@
 // 探査・工作(1d)、キャンプ・荷揚げ・食料(1e)、天気・アタック・撤収(1f)はこの上に足す。
 // 番号は docs/d-checklist.md。仮の値には「仮」と書く。
 import { Rng } from '../rng';
-import { type TLink, type TMountain, type Terrain, TERRAIN, isStop, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf, roadsFrom } from './map';
+import { type TLink, type TMountain, type Terrain, TERRAIN, isStop, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf, roadsFrom, scoutWay } from './map';
 import { MONTH_TEMP, MORNING_TEXT, SNOWY, WEATHER_RULES, type Weather, makeWeather } from './weather';
 import { ITEM, ITEMS, type Goods, type Item, type Member, type Plan, type Rank, type Stat, MEALS_PER_PACK, STATS, STAT_MAX, TENT_PEOPLE, noGoods, rankOf, startProblems } from './plan';
 
@@ -124,6 +124,8 @@ export const RULES = {
   amsSlow: 0.7,
   /** 意識のない隊員を運ぶ重さ(kg)と速さの倍率(S130・S134・S151「極端に落ちる」。重さは手本の遺体60kg を借りた。仮) */
   carriedKg: 60,
+  /** 探査で見つかる横断の道の、下りの上限(m。U 2026-12-24「横断の道は見つかるように」。値は仮) */
+  traverseDrop: 300,
   /** 倒れた・弱った隊員のせいで運搬の上限を超えた隊の速さの倍率(S151「速さが極端に落ちる」。値は仮) */
   carrySlow: 0.2,
   carriedSlow: 0.5,
@@ -1754,8 +1756,9 @@ export function scoutChance(s: RunState, t: Team): number {
 function scoutDone(s: RunState, t: Team): void {
   // 報告そのものが作業の区切り。返事(前方・他のルート・帰還)で次が決まるので、ここでは「撤退したい」は出さない
   const known = new Set(s.known);
-  // 探査で見つかるのは上へのルートだけ(U 2026-12-23。d-model-spec §5 #39)
-  const cands = roadsFrom(s.mountain, t.at, known).filter((r) => pointOf(s.mountain, r.to).alt > pointOf(s.mountain, t.at).alt);
+  // 探査で見つかるのは上へのルートと横断の道だけ(U 2026-12-23。d-model-spec §5 #39)
+  const been = new Set([s.bc, ...s.mountain.links.filter((l) => known.has(linkId(l))).flatMap((l) => [l.a, l.b])]);
+  const cands = roadsFrom(s.mountain, t.at, known).filter((r) => scoutWay(s.mountain, t.at, r.to, RULES.traverseDrop, been));
   const rng = new Rng(s.rngState);
   const p = scoutChance(s, t);
   const hit = rng.next() < p;
