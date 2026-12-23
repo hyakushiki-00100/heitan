@@ -21,6 +21,7 @@ function setup() {
   RULES.events = 0;
   RULES.fbRate = 0;
   RULES.arriveRadio = false;
+  RULES.quietNotices = false;
   for (const x of s.members) {
     x.acc = 99999;
     x.stats.lead = 90;

@@ -47,6 +47,7 @@ function setWeather(s: RunState, kinds: WeatherKind[], wind = 0, pressure: numbe
   RULES.disasters = 0; // 災害を外す(tozan-disaster.test.ts で確かめる)
   RULES.events = 0; // イベント・雑談の無線を外す(tozan-event.test.ts で確かめる)
   RULES.arriveRadio = false;
+  RULES.quietNotices = false;
   RULES.fbRate = 0;
 }
 function crew(s: RunState, n = 3): Team {

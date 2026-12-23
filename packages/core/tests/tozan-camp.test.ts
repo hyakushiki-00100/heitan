@@ -50,6 +50,7 @@ function setup(seed = 1): RunState {
   RULES.disasters = 0; // 災害を外す(tozan-disaster.test.ts で確かめる)
   RULES.events = 0; // イベント・雑談の無線を外す(tozan-event.test.ts で確かめる)
   RULES.arriveRadio = false;
+  RULES.quietNotices = false;
   RULES.fbRate = 0;
   answer(s, 0, 'go');
   return s;
@@ -100,7 +101,7 @@ describe('キャンプ', () => {
     expect(beds(s, 'JS1')).toBe(6);
   });
 
-  it('S76・S80・S246 キャンプ設営: 張る数を決めてテントを持って行き、半日かけて作る。工作していない地点にも作れる。張れる数の上限は最初から見え、超える数は命令の時に断る', () => {
+  it('S76・S80・S246 キャンプ設営: 張る数を決めてテントを持って行き、1張1時間で作る。工作していない地点にも作れる。張れる数の上限は最初から見え、超える数は命令の時に断る', () => {
     const s = setup();
     const t = crew(s);
     knowTo(s, 'JS1');
@@ -133,7 +134,7 @@ describe('キャンプ', () => {
     expect(s.tents.JS1).toBe(cap);
     expect(t.goods.tent).toBe(2); // 張らなかった分は持ったまま
     expect(text).toMatch(/キャンプの設営を終えた/);
-    expect(s.min - started).toBeGreaterThanOrEqual(RULES.campMin - 10);
+    expect(s.min - started).toBeGreaterThanOrEqual(RULES.campMin * cap - 10);
   });
 
   it('S80・S246 テントを張れない地点(設置0/最大0)には、命令の時に断る', () => {

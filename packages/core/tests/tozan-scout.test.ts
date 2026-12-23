@@ -45,6 +45,7 @@ function setup(seed = 1): RunState {
   RULES.disasters = 0; // 災害を外す(tozan-disaster.test.ts で確かめる)
   RULES.events = 0; // イベント・雑談の無線を外す(tozan-event.test.ts で確かめる)
   RULES.arriveRadio = false;
+  RULES.quietNotices = false;
   RULES.fbRate = 0;
   answer(s, 0, 'go');
   return s;

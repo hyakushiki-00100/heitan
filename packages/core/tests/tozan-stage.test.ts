@@ -16,6 +16,7 @@ function setup(m: TMountain, bc: string, events = 0): RunState {
   RULES.disasters = 0;
   RULES.illRate = 0;
   RULES.events = events;
+  RULES.quietNotices = false;
   const c = newCampaign(3, m);
   const p = planOf(c, m);
   chooseBC(p, bc);
@@ -113,6 +114,7 @@ describe('S171 山の段階', () => {
     Object.assign(RULES, KEEP);
     RULES.events = 0;
     RULES.arriveRadio = false;
+    RULES.quietNotices = false;
     const s = startRun(p, 2, c.knowledge[snow.id]);
     answer(s, 0, 'go');
     expect(withdraw(s).ok).toBe(true);
@@ -167,6 +169,7 @@ describe('S158 イベント', () => {
     expect(dayEvent(s)).not.toBeNull();
     RULES.events = 0;
     RULES.arriveRadio = false;
+    RULES.quietNotices = false;
     expect(dayEvent(s)).toBeNull();
     Object.assign(RULES, KEEP);
   });

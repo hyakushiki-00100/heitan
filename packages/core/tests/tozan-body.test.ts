@@ -53,6 +53,7 @@ function setup(month = 6, seed = 1): RunState {
   RULES.disasters = 0; // 災害は tozan-disaster.test.ts で確かめる
   RULES.events = 0; // イベント・雑談の無線を外す(tozan-event.test.ts で確かめる)
   RULES.arriveRadio = false;
+  RULES.quietNotices = false;
   answer(s, 0, 'go');
   s.known.push(...shortest(m, 'BCS', 'SUM')!.map(linkId));
   return s;

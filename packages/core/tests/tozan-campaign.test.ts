@@ -15,6 +15,7 @@ function year(c: ReturnType<typeof newCampaign>, fiddle?: (s: ReturnType<typeof 
   RULES.disasters = 0;
   RULES.events = 0; // イベント・雑談の無線を外す(tozan-event.test.ts で確かめる)
   RULES.arriveRadio = false;
+  RULES.quietNotices = false;
   const p = planOf(c, m);
   chooseBC(p, 'BCS');
   chooseMonth(p, 6);

@@ -30,6 +30,7 @@ function setup(): RunState {
   RULES.events = 0;
   RULES.fbRate = 0;
   RULES.arriveRadio = true;
+  RULES.quietNotices = false;
   const p = createPlan(1, m);
   chooseBC(p, 'BCS');
   chooseMonth(p, 6);
@@ -109,6 +110,7 @@ describe('直す予定5 到着の無線', () => {
   it('RULES.arriveRadio = false なら知らせない(古いテスト用)', () => {
     const s = setup();
     RULES.arriveRadio = false;
+    RULES.quietNotices = false;
     const to = nextPoint(s);
     const t = s.teams[0]!;
     orderMove(s, t.id, to);

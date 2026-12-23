@@ -79,10 +79,12 @@ export const RULES = {
   /** 壁を登る速さに登壁が効く: 地形の倍率 ×(base + 登壁 ÷ 100)(S39。仮) */
   wallSpeedBase: 0.5,
   // ---- 1e: キャンプ(S75〜S83。時間は仮) ----
-  /** キャンプ設営にかかる時間(分)。手本は「半日ほど」(S76) */
-  campMin: 360,
-  /** テント1張の増設・撤去にかかる時間(分。仮) */
+  /** キャンプ設営にかかる時間(1張あたりの分。U 2026-12-23。手本の読み取りは「半日ほど」) */
+  campMin: 60,
+  /** テント1張の撤去にかかる時間(分。仮) */
   tentMin: 30,
+  /** テント1張の増設にかかる時間(分。U 2026-12-23: 設営と同じ) */
+  tentAddMin: 60,
   /** 整地セット1個の整地にかかる時間(分。仮) */
   levelMin: 60,
   /** 整地セット1個で増えるテントの数の出方(この中から1つ。やってみないと分からない S82。仮) */
@@ -175,6 +177,8 @@ export const RULES = {
   events: 1,
   /** 移動・運搬の到着を無線で知らせて止まるか(U 2026-12-22)。古いテストは切って、到着の無線は tozan-arrive.test.ts で確かめる */
   arriveRadio: true,
+  /** 急ぎでない知らせ(BC に着いた・順応・回復・雑談・作業地点に着いた)は時計を止めない(U 2026-12-23。d-model-spec §5 #36) */
+  quietNotices: true,
   /** 1日に1回(昼)、イベントが起きる見込み */
   eventRate: 0.2,
   /** 動いている隊が1時間に雑談の無線をよこす見込み(1隊1日1回まで) */
@@ -433,7 +437,8 @@ export interface RunState {
   ended: { min: number; garbageKg: number; garbage: string[]; surplusKg: number; growth: Growth[] } | null;
   /** 出発したときの能力と高所経験値(成長の足跡の「前」。S241) */
   before: Record<string, { stats: Record<Stat, number>; exp: number }>;
-  log: { min: number; text: string }[];
+  /** note: 時計を止めずに流した知らせ(画面の端に出す) */
+  log: { min: number; text: string; note?: boolean }[];
 }
 
 export type R = { ok: true } | { ok: false; why: string };
@@ -1265,7 +1270,7 @@ function jobDone(s: RunState, t: Team): void {
     }
     o.n--;
     if (o.n > 0 && (o.label === 'テント増設' || (s.tents[at] ?? 0) > 0)) {
-      o.left = RULES.tentMin;
+      o.left = o.label === 'テント増設' ? RULES.tentAddMin : RULES.tentMin;
       return;
     }
     log(s, `${teamName(s, t)}: ${o.label}を終えた(${ptName(s, at)} テント${s.tents[at] ?? 0}張)`);
@@ -1296,6 +1301,11 @@ function stopJob(s: RunState, t: Team, text: string): void {
 function report(s: RunState, t: Team, text: string): void {
   s.asks.push({ kind: 'report', team: t.id, text });
   log(s, `${teamName(s, t)}: 「${text}」`);
+}
+/** 急ぎでない知らせ: 時計を止めずに流す */
+function notice(s: RunState, t: Team, text: string): void {
+  if (!RULES.quietNotices) return report(s, t, text);
+  s.log.push({ min: s.min, text: `${teamName(s, t)}: 「${text}」`, note: true });
 }
 /**
  * 最後のテントを撤去してよいか(U 2026-12-17)。撤去は BC から遠いキャンプから順に: この先(BC から見てここを通った先)に
@@ -1579,7 +1589,12 @@ export function speedNow(s: RunState, t: Team): number {
 
 /** 壁を進めるか(S49)。足りなければ「どうしても進めません」と報告して止まる */
 function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
-  const ter = linkTerrain(s.mountain, linkOf(s, from, to), from);
+  const l = linkOf(s, from, to);
+  // 壁かどうかは登る向きの地形で決める(向きで変わると、上れた道を下れなくなる)
+  const low = pointOf(s.mountain, to).alt < pointOf(s.mountain, from).alt ? to : from;
+  // 工作済みの区間は、誰でも下れる(U 2026-12-23。d-model-spec §5 #38)
+  if (low === to && (s.worked[linkId(l)] ?? 0) >= linkM(s.mountain, l) - 1e-6) return true;
+  const ter = linkTerrain(s.mountain, l, low);
   // 雪の日は、登壁の低い隊が壁で動けなくなる(S104・S105。境目の上がり方は仮)
   const need = WALL_NEED[ter] === undefined ? undefined : WALL_NEED[ter]! + WEATHER_RULES[weatherNow(s).kind].wallNeed;
   if (need === undefined || teamAbility(s, t).wall >= need) return true;
@@ -1606,6 +1621,12 @@ function walk(s: RunState, t: Team): void {
   let left = TICK;
   while (left > 0 && (t.on || t.path.length)) {
     if (!t.on) {
+      if (teamAbility(s, t).speedLoaded === 0) {
+        t.order = null;
+        t.path = [];
+        report(s, t, '荷が重すぎて動けない。荷を置くか、隊を組み替えてくれ');
+        return;
+      }
       if (!wallOk(s, t, t.at, t.path[0]!) || !windOk(s, t, t.at, t.path[0]!)) return;
       t.on = { from: t.at, to: t.path[0]!, m: 0 };
     }
@@ -1637,25 +1658,25 @@ function arrive(s: RunState, t: Team, walked = false): void {
     // 移動(帰還・BC帰還を含む)で着いたときも無線で知らせて止まる(U 2026-12-22: 手本は移動・運搬の到着でも無線が来て止まった。文は自作)
     const p = pointOf(s.mountain, t.at);
     const msg = p.name ? `${p.name}(${p.alt}m)に着いた` : `${p.alt}m 地点に着いた`;
-    if (RULES.arriveRadio) report(s, t, `${msg}。指示を待つ`);
+    if (RULES.arriveRadio) (t.at === s.bc && !t.on ? notice : report)(s, t, `${msg}。指示を待つ`);
     else log(s, `${teamName(s, t)}: ${msg}`);
     t.order = null;
     afterTask(s, t, o);
   } else if (o.kind === 'scout') {
     o.left = RULES.scoutMin;
-    if (walked) report(s, t, '目的地に着いた。これから探査を始める');
+    if (walked) notice(s, t, '目的地に着いた。これから探査を始める');
   } else if (o.kind === 'work') o.working = true;
   else if (o.kind === 'attack') summit(s, t);
   else if (o.kind === 'join') joined(s, t, o.target);
   else if (o.kind === 'search') {
     o.left = RULES.searchMin;
-    if (walked) report(s, t, '捜索する地点に着いた。これから探す');
+    if (walked) notice(s, t, '捜索する地点に着いた。これから探す');
   }
   else if (o.kind === 'camp') {
-    o.left = RULES.campMin;
-    if (walked) report(s, t, 'キャンプを作る地点に着いた。これから設営する');
+    o.left = RULES.campMin * Math.max(1, Math.min(o.n, t.goods.tent, tentCap(s, t.at)));
+    if (walked) notice(s, t, 'キャンプを作る地点に着いた。これから設営する');
   }
-  else if (o.kind === 'tent') o.left = RULES.tentMin;
+  else if (o.kind === 'tent') o.left = o.label === 'テント増設' ? RULES.tentAddMin : RULES.tentMin;
   else if (o.kind === 'level') o.left = RULES.levelMin;
   else if (o.kind === 'carry') {
     if (!o.loaded) load(s, t, o);
@@ -1710,7 +1731,8 @@ export function scoutChance(s: RunState, t: Team): number {
 function scoutDone(s: RunState, t: Team): void {
   // 報告そのものが作業の区切り。返事(前方・他のルート・帰還)で次が決まるので、ここでは「撤退したい」は出さない
   const known = new Set(s.known);
-  const cands = roadsFrom(s.mountain, t.at, known);
+  // 探査で見つかるのは上へのルートだけ(U 2026-12-23。d-model-spec §5 #39)
+  const cands = roadsFrom(s.mountain, t.at, known).filter((r) => pointOf(s.mountain, r.to).alt > pointOf(s.mountain, t.at).alt);
   const rng = new Rng(s.rngState);
   const p = scoutChance(s, t);
   const hit = rng.next() < p;
@@ -1933,8 +1955,12 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
         .sort((a, b) => pointOf(s.mountain, b).alt - pointOf(s.mountain, a).alt);
       if (done.length) {
         m.accDone.push(...done);
-        s.asks.push({ kind: 'report', team: t.id, member: m.id, text: `${m.name}: ${ptName(s, done[0]!)}の高さまで体が慣れた` });
-        log(s, `${m.name}: ${ptName(s, done[0]!)}までの順応が済んだ`);
+        const text = `${m.name}: ${ptName(s, done[0]!)}までの順応が済んだ`;
+        if (RULES.quietNotices) s.log.push({ min: s.min, text, note: true });
+        else {
+          s.asks.push({ kind: 'report', team: t.id, member: m.id, text: `${m.name}: ${ptName(s, done[0]!)}の高さまで体が慣れた` });
+          log(s, text);
+        }
       }
     }
     // 高度障害
@@ -2012,8 +2038,8 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
   leaderCheck(s, t);
   const nowSick = ms.filter((m) => sickLv(m) > 0 && !m.out).length;
   const nowBad = ms.filter((m) => sickLv(m) >= 2 && !m.out).length;
-  if (wasSick && !nowSick) report(s, t, '障害の出ていた者は、みな回復した');
-  else if (nowBad < wasBad && nowSick === wasSick) report(s, t, '障害のひどかった者が、だいぶよくなった');
+  if (wasSick && !nowSick) notice(s, t, '障害の出ていた者は、みな回復した');
+  else if (nowBad < wasBad && nowSick === wasSick) notice(s, t, '障害のひどかった者が、だいぶよくなった');
 }
 
 const amsWorse = (s: RunState, t: Team, m: RMember) => worse(s, t, m, 'ams');
@@ -2250,8 +2276,11 @@ export function chat(s: RunState, force = false): boolean {
       '予定どおり進んでいる',
     ];
     const text = pick(s, lines);
-    s.asks.push({ kind: 'chat', team: t.id, text });
-    log(s, `${teamName(s, t)}: 「${text}」`);
+    if (RULES.quietNotices) notice(s, t, text);
+    else {
+      s.asks.push({ kind: 'chat', team: t.id, text });
+      log(s, `${teamName(s, t)}: 「${text}」`);
+    }
     said = true;
   }
   return said;

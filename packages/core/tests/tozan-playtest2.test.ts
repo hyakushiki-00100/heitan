@@ -1,0 +1,97 @@
+// 2026-12-23 の試遊で決めたこと(docs/d-model-spec.md §5 #36〜#39)
+import { describe, expect, it } from 'vitest';
+import m0 from '../../../games/d-tozan/data/mountain1.json';
+import { type TMountain, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf } from '../src/tozan/map';
+import { autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/tozan/plan';
+import { RULES, WALL_NEED, answer, newTeam, orderMove, orderScout, startRun, tick } from '../src/tozan/run';
+
+const m = m0 as unknown as TMountain;
+
+function setup() {
+  const p = createPlan(1, m);
+  chooseBC(p, 'BCS');
+  chooseMonth(p, 6);
+  joinAll(p);
+  autoBuy(p);
+  const s = startRun(p, 1);
+  s.weather = [];
+  s.windDay = [0, 0, 0];
+  Object.assign(RULES, { disasters: 0, events: 0, illRate: 0, fbRate: 0, amsRate: 0, arriveRadio: true, quietNotices: true });
+  for (const x of s.members) {
+    x.acc = 99999;
+    x.stats.lead = 90;
+  }
+  answer(s, 0, 'go');
+  const t = s.teams[0]!;
+  while (t.members.length > 4) newTeam(s, t.id, [t.members.find((id) => id !== t.leader)!]);
+  return { s, t };
+}
+
+// 雪壁へ登るつながり(下の地点 → 雪壁の地点)
+const wall = m.links.find((l) => [l.a, l.b].some((id) => pointOf(m, id).t === '雪壁'))!;
+const high = pointOf(m, wall.a).alt > pointOf(m, wall.b).alt ? wall.a : wall.b;
+const low = otherEnd(wall, high);
+
+describe('壁は登りだけ条件がかかる(工作していなければ下りも)', () => {
+  it('工作済みなら登壁が足りなくても下れる。未工作なら下れない', () => {
+    expect(WALL_NEED[linkTerrain(m, wall, low)]).toBeGreaterThan(0);
+    for (const worked of [true, false]) {
+      const { s, t } = setup();
+      for (const x of s.members) x.stats.wall = 1;
+      s.known.push(linkId(wall));
+      t.at = high;
+      if (worked) s.worked[linkId(wall)] = linkM(m, wall);
+      expect(orderMove(s, t.id, low).ok).toBe(true);
+      for (let i = 0; i < 60 && t.at !== low; i++) {
+        tick(s);
+        if (s.asks.length) break;
+      }
+      if (worked) expect(t.at === low || t.on?.to === low).toBe(true);
+      else expect(s.asks.some((a) => a.text?.includes('進めません'))).toBe(true);
+    }
+  });
+});
+
+describe('探査・知らせ・荷', () => {
+  it('探査で見つかるのは上へのルートだけ', () => {
+    const { s, t } = setup();
+    const top = linksAt(m, high)[0]!;
+    s.known.push(linkId(top));
+    s.roads.push({ id: 'r1', from: otherEnd(top, high), to: high, links: [linkId(top)], confirmed: true });
+    t.at = high;
+    for (let k = 0; k < 40; k++) {
+      t.order = null;
+      orderScout(s, t.id, high);
+      for (let i = 0; i < 200 && t.order; i++) {
+        tick(s);
+        s.asks = [];
+      }
+      t.at = high;
+      t.on = null;
+    }
+    for (const r of s.roads.slice(1)) expect(pointOf(m, r.to).alt).toBeGreaterThan(pointOf(m, r.from).alt);
+  });
+
+  it('BC に帰り着いた知らせは時計を止めない', () => {
+    const { s, t } = setup();
+    const l = linksAt(m, 'BCS')[0]!;
+    s.known.push(linkId(l));
+    t.at = otherEnd(l, 'BCS');
+    expect(orderMove(s, t.id, 'BCS').ok).toBe(true);
+    for (let i = 0; i < 60 && t.order; i++) tick(s);
+    expect(t.at).toBe('BCS');
+    expect(s.asks).toHaveLength(0);
+    expect(s.log.some((x) => x.note && x.text.includes('に着いた'))).toBe(true);
+  });
+
+  it('荷が運搬の上限を超えた隊は、動かずに知らせてくる', () => {
+    const { s, t } = setup();
+    const l = linksAt(m, 'BCS')[0]!;
+    s.known.push(linkId(l));
+    expect(orderMove(s, t.id, otherEnd(l, 'BCS'))).toEqual({ ok: true });
+    t.goods.pack = 100; // 命令の後で重くなる(命令の時点の過積載は、命令で断る)
+    tick(s);
+    expect(t.order).toBeNull();
+    expect(s.asks.some((a) => a.text?.includes('荷が重すぎて'))).toBe(true);
+  });
+});

@@ -21,6 +21,7 @@ describe('工作の残り', () => {
     RULES.disasters = 0;
     RULES.events = 0;
     RULES.arriveRadio = false;
+    RULES.quietNotices = false;
     RULES.fbRate = 0;
     for (const x of s.members) x.acc = 99999;
     answer(s, 0, 'go');
