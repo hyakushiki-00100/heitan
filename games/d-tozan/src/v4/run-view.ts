@@ -296,11 +296,11 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return `<svg class="map topo" style="--u:${u};aspect-ratio:${f0.w}/${f0.h}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }
 
-  /** 帰り道に、いまの隊では下れない壁があるときの注意 */
+  /** 帰り道に、いまの隊では登れない壁があるときの注意(尾根を越えて帰るとき) */
   function wayBack(t: Team): string {
     const w = wallOnWay(s, t, t.home) ?? wallOnWay(s, t, s.bc);
     if (!w) return '';
-    return `<p class="warn">帰り道の${w.ter}(${esc(pname(w.at))}の先)を、いまの隊では通れません(登壁 ${teamAbility(s, t).wall}/必要 ${w.need})。登壁の高い隊員を合流させるか、別の隊に下から工作させてください。</p>`;
+    return `<p class="warn">帰り道に登る${w.ter}(${esc(pname(w.at))}の先)があり、いまの隊では登れません(登壁 ${teamAbility(s, t).wall}/必要 ${w.need})。登壁の高い隊員を合流させるか、「移動…」で別の道を選んでください。</p>`;
   }
 
   // ---------- 命令(手本の5分類。開いた分類の命令だけを出す) ----------
@@ -473,11 +473,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       .map((l) => {
         const low = pointOf(m, l.a).alt < pointOf(m, l.b).alt ? l.a : l.b;
         const high = low === l.a ? l.b : l.a;
-        // 壁は、上りと下りに要る登壁を出す(工作済みなら下りは要らない)
+        // 壁は、上りに要る登壁を出す(下りは誰でも通れる)
         const up = wallNeed(s, low, high);
-        const down = wallNeed(s, high, low).need;
-        if (!up.need) return `${linkTerrain(m, l, pt!)}`;
-        return `${up.ter}(${down ? `上り下りに登壁${up.need}` : `上りに登壁${up.need}・工作済みで下りは誰でも可`})`;
+        return up.need ? `${up.ter}(上りに登壁${up.need})` : `${linkTerrain(m, l, pt!)}`;
       })
       .join('・');
     return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${p.t}${p.good ? '・キャンプ適地' : ''}</span>

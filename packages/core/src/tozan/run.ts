@@ -1595,19 +1595,15 @@ export function speedNow(s: RunState, t: Team): number {
   return v;
 }
 
-/** from から to へ進むのに要る登壁(0 = 要らない)と壁の種類 */
+/** from から to へ進むのに要る登壁(0 = 要らない)と地形。要るのは登りだけで、下りはいつでも通れる(U 2026-12-24。d-model-spec §5 #38) */
 export function wallNeed(s: RunState, from: string, to: string): { need: number; ter: Terrain } {
-  const l = linkOf(s, from, to);
-  // 壁かどうかは登る向きの地形で決める(向きで変わると、上れた道を下れなくなる)
-  const low = pointOf(s.mountain, to).alt < pointOf(s.mountain, from).alt ? to : from;
-  // 工作済みの区間は、誰でも下れる(U 2026-12-23。d-model-spec §5 #38)
-  const ter = linkTerrain(s.mountain, l, low);
-  if (low === to && (s.worked[linkId(l)] ?? 0) >= linkM(s.mountain, l) - 1e-6) return { need: 0, ter };
+  const ter = linkTerrain(s.mountain, linkOf(s, from, to), from);
+  if (pointOf(s.mountain, to).alt < pointOf(s.mountain, from).alt) return { need: 0, ter };
   // 雪の日は、登壁の低い隊が壁で動けなくなる(S104・S105。境目の上がり方は仮)
   const base = WALL_NEED[ter];
   return { need: base === undefined ? 0 : base + WEATHER_RULES[weatherNow(s).kind].wallNeed, ter };
 }
-/** 隊が to へ帰る道で、いまの登壁では越えられない最初の壁(無ければ null)。帰れなくなる前に画面で知らせる */
+/** 隊が to へ帰る道に、いまの登壁では登れない壁があれば最初の1つ(無ければ null)。尾根を越えて帰るときだけ起きる */
 export function wallOnWay(s: RunState, t: Team, to: string): { at: string; ter: Terrain; need: number } | null {
   const start = t.on ? t.on.to : t.at;
   let from = start;

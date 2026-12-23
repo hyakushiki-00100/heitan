@@ -4,7 +4,7 @@ import m0 from '../../../games/d-tozan/data/mountain1.json';
 import m1 from '../../../games/d-tozan/data/mountain2.json';
 import { type TMountain, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf, scoutWay } from '../src/tozan/map';
 import { autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/tozan/plan';
-import { RULES, WALL_NEED, answer, newTeam, orderBC, orderMove, orderScout, startRun, teamAbility, tick, wallOnWay } from '../src/tozan/run';
+import { RULES, WALL_NEED, answer, newTeam, orderBC, orderMove, orderScout, startRun, teamAbility, tick, wallOnWay, weatherNow } from '../src/tozan/run';
 
 const m = m0 as unknown as TMountain;
 
@@ -33,25 +33,25 @@ const wall = m.links.find((l) => [l.a, l.b].some((id) => pointOf(m, id).t === '�
 const high = pointOf(m, wall.a).alt > pointOf(m, wall.b).alt ? wall.a : wall.b;
 const low = otherEnd(wall, high);
 
-describe('壁の登壁の条件: 工作済みなら下りはかからない', () => {
-  it('工作済みなら登壁が足りなくても下れる。未工作なら下れない', () => {
+describe('壁の登壁の条件は登りだけ', () => {
+  const go = (from: string, to: string, worked: boolean, snow: boolean) => {
+    const { s, t } = setup();
+    if (snow) s.weather = s.weather.concat(Array.from({ length: 3 }, () => ({ ...weatherNow(s), kind: '吹雪' as const })));
+    for (const x of s.members) x.stats.wall = 1;
+    s.known.push(linkId(wall));
+    t.at = from;
+    if (worked) s.worked[linkId(wall)] = linkM(m, wall);
+    const warn = wallOnWay(s, t, to)?.at ?? null;
+    expect(orderMove(s, t.id, to).ok).toBe(true);
+    for (let i = 0; i < 12 && t.at !== to && !s.asks.length; i++) tick(s);
+    return { stuck: s.asks.some((a) => a.text?.includes('進めません')), moved: t.at === to || t.on?.to === to, warn };
+  };
+  it('下りは、登壁が足りなくても、工作していなくても、吹雪でも通れる', () => {
     expect(WALL_NEED[linkTerrain(m, wall, low)]).toBeGreaterThan(0);
-    for (const worked of [true, false]) {
-      const { s, t } = setup();
-      for (const x of s.members) x.stats.wall = 1;
-      s.known.push(linkId(wall));
-      t.at = high;
-      if (worked) s.worked[linkId(wall)] = linkM(m, wall);
-      // 動く前に、帰り道の壁が分かる
-      expect(wallOnWay(s, t, low)?.at ?? null).toBe(worked ? null : high);
-      expect(orderMove(s, t.id, low).ok).toBe(true);
-      for (let i = 0; i < 60 && t.at !== low; i++) {
-        tick(s);
-        if (s.asks.length) break;
-      }
-      if (worked) expect(t.at === low || t.on?.to === low).toBe(true);
-      else expect(s.asks.some((a) => a.text?.includes('進めません'))).toBe(true);
-    }
+    for (const worked of [true, false]) for (const snow of [true, false]) expect(go(high, low, worked, snow)).toEqual({ stuck: false, moved: true, warn: null });
+  });
+  it('登りは、登壁が足りないと工作済みでも進めない', () => {
+    for (const worked of [true, false]) expect(go(low, high, worked, false)).toEqual({ stuck: true, moved: false, warn: low });
   });
 });
 
