@@ -243,6 +243,7 @@ const out = { id: mountain.id, name: mountain.name, scale: mountain.scale, summi
 writeFileSync(file, JSON.stringify(out, null, 1) + '\n');
 console.log(`${mountain.name}: 地点 ${out.points.length}・つながり ${links.length}`);
 }
+// 山を足すとき: 帰り道で壁を登らせない(d-model-spec §5 #41)。作ったあと npx vitest run tozan-mapwall で検査する
 // 乱数は山ごとに決まった種から(1番目の山の値を変えないため)
 seed = 7;
 build(mountain1, 'games/d-tozan/data/mountain1.json');
