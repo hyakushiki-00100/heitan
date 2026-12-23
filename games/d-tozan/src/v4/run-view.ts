@@ -201,7 +201,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const narrow = window.innerWidth <= 860;
     const room = Math.min(window.innerWidth, 1600) - 32;
     const W = narrow ? room : room - 394;
-    const H = narrow ? W * 1.15 : W * 0.78;
+    // PC は、地図の下端が画面からはみ出さない高さまで
+    const H = narrow ? W * 1.15 : Math.min(W * 0.78, Math.max(420, window.innerHeight - 110));
     let spots: (readonly [number, number])[];
     if (view === 'zoom') spots = [teamXY(team(s, sel) ?? s.teams[0]!)];
     else spots = (view === 'near' ? [...shownPoints()] : m.points.map((p) => p.id)).map(xy);
@@ -274,7 +275,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     }
     for (const t of s.teams) {
       const [x, y] = teamXY(t);
-      const name = teamName(s, t);
+      // 指示のない隊は札に「待機」と出す(着いた知らせで時計を止めないため。d-model-spec §5 #36)
+      const name = `${teamName(s, t)}${t.lost ? '・迷走' : t.order ? '' : '・待機'}`;
       const w = (name.length * 12 + 16) * u;
       // 札は地点の印と他の札を隠さない場所に置く: 右上 → 右下 → 左 → さらに離す
       const free = (tx: number, ty: number) =>
@@ -291,14 +293,14 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       // 引き出し線と点は押せなくする(下の地点が押せるように)。地点を選んでいる間は札も押せなくする
       g += `<g data-tm="${t.id}" style="cursor:pointer"${picking ? ' pointer-events="none"' : ''}${t.lost ? ' opacity=".4"' : ''}>${line([x, y], [side > 0 ? tx : tx + w, ty + 12 * u], 'var(--ink)', 1.5, 'pointer-events="none"')}<circle cx="${x}" cy="${y}" r="${3.5 * u}" fill="var(--ink)" pointer-events="none"/><rect x="${tx}" y="${ty}" width="${w}" height="${24 * u}" rx="${4 * u}" fill="${t.id === sel ? 'var(--red)' : 'var(--ink)'}" stroke="var(--halo)" stroke-width="${2 * u}"/><text x="${tx + 8 * u}" y="${ty + 16.5 * u}" style="fill:#fff;stroke:none">${esc(name)}</text></g>`;
     }
-    return `<svg class="map topo" style="--u:${u}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
+    return `<svg class="map topo" style="--u:${u};aspect-ratio:${f0.w}/${f0.h}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }
 
   /** 帰り道に、いまの隊では下れない壁があるときの注意 */
   function wayBack(t: Team): string {
     const w = wallOnWay(s, t, t.home) ?? wallOnWay(s, t, s.bc);
     if (!w) return '';
-    return `<p class="warn">帰り道の${w.ter}(${esc(pname(w.at))}の先)を、いまの隊では通れません(登壁 ${teamAbility(s, t).wall}/必要 ${w.need})。工作するか、登壁の高い隊員を加えてください。</p>`;
+    return `<p class="warn">帰り道の${w.ter}(${esc(pname(w.at))}の先)を、いまの隊では通れません(登壁 ${teamAbility(s, t).wall}/必要 ${w.need})。登壁の高い隊員を合流させるか、別の隊に下から工作させてください。</p>`;
   }
 
   // ---------- 命令(手本の5分類。開いた分類の命令だけを出す) ----------
@@ -601,9 +603,14 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ? `<div class="asks">${okOnly > 1 ? `<button type="button" class="okall" data-okall="1">知らせ${okOnly}件をまとめて了解</button>` : ''}${s.asks.map(askBox).join('')}</div>`
       : '';
     const views = (Object.keys(VIEWS) as View[]).map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}">${VIEWS[v]}</button>`).join('');
-    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}</div></div>
+    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}</div>${notes()}</div>
       <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>確定した道 <span class="lg work"></span>工作済み <span>▲ キャンプ</span></p><ol class="log">${logs}</ol></div>
       <div class="side">${wide ? radio : ''}<div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
+  }
+  /** 時計を止めずに流した知らせ: 地図の端に、2時間前までの新しい3件(d-model-spec §5 #36) */
+  function notes(): string {
+    const xs = s.log.filter((l) => l.note && s.min - l.min <= 120).slice(-3);
+    return xs.length ? `<ul class="notes">${xs.map((l) => `<li><time>${clockAt(l.min)}</time> ${esc(l.text)}</li>`).join('')}</ul>` : '';
   }
   function clockAt(min: number): string {
     const keep = s.min;
@@ -687,7 +694,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   }
 
   app.onclick = top.onclick = (e) => {
-    let el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-menu],[data-okall],[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wd],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view]');
+    let el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-menu],[data-okall],[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view]');
     // 地図の上は、印が重なっていても、押した場所にいちばん近い地点を選ぶ(隊の札を押したときは隊)
     const near = el?.dataset.tm ? null : nearestPoint(e);
     if (near) el = app.querySelector<SVGElement>(`svg.map [data-pt="${near}"]`) ?? el;
@@ -831,7 +838,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       const have = sign > 0 ? (s.stock[t.at]?.[k] ?? 0) : t.goods[k];
       // 「全部積む」は、運べる重さまで
       const ab = teamAbility(s, t);
-      const fits = k === 'meal' ? have : Math.floor(Math.max(0, ab.cap - ab.load) / ITEM[k].kg);
+      const fits = Math.floor(Math.max(0, ab.cap - ab.load) / (k === 'meal' ? 1 : ITEM[k].kg));
       const n = d.all ? (sign > 0 ? Math.min(have, fits) : have) : Math.min(have, Math.max(1, gcount[k] ?? 1));
       if (n < 1) {
         msg = 'これ以上は重くて積めない';

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import m0 from '../../../games/d-tozan/data/mountain1.json';
 import { type TMountain, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf } from '../src/tozan/map';
 import { autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/tozan/plan';
-import { RULES, WALL_NEED, answer, newTeam, orderMove, orderScout, startRun, tick, wallOnWay } from '../src/tozan/run';
+import { RULES, WALL_NEED, answer, newTeam, orderBC, orderMove, orderScout, startRun, teamAbility, tick, wallOnWay } from '../src/tozan/run';
 
 const m = m0 as unknown as TMountain;
 
@@ -32,7 +32,7 @@ const wall = m.links.find((l) => [l.a, l.b].some((id) => pointOf(m, id).t === '�
 const high = pointOf(m, wall.a).alt > pointOf(m, wall.b).alt ? wall.a : wall.b;
 const low = otherEnd(wall, high);
 
-describe('壁は登りだけ条件がかかる(工作していなければ下りも)', () => {
+describe('壁の登壁の条件: 工作済みなら下りはかからない', () => {
   it('工作済みなら登壁が足りなくても下れる。未工作なら下れない', () => {
     expect(WALL_NEED[linkTerrain(m, wall, low)]).toBeGreaterThan(0);
     for (const worked of [true, false]) {
@@ -55,23 +55,46 @@ describe('壁は登りだけ条件がかかる(工作していなければ下り
 });
 
 describe('探査・知らせ・荷', () => {
-  it('探査で見つかるのは上へのルートだけ', () => {
+  it('探査で見つかるのは上へのルートだけ(氷河の分岐から何度も探しても、BC へ下る道は出ない)', () => {
     const { s, t } = setup();
-    const top = linksAt(m, high)[0]!;
-    s.known.push(linkId(top));
-    s.roads.push({ id: 'r1', from: otherEnd(top, high), to: high, links: [linkId(top)], confirmed: true });
-    t.at = high;
+    for (const x of s.members) x.stats.scout = 99;
+    const fork = m.points.find((p) => p.name === '氷河の分岐')!.id;
+    s.roads.push({ id: 'r1', from: 'BCS', to: fork, links: [], confirmed: true });
     for (let k = 0; k < 40; k++) {
-      t.order = null;
-      orderScout(s, t.id, high);
-      for (let i = 0; i < 200 && t.order; i++) {
+      Object.assign(t, { at: fork, on: null, path: [], order: null });
+      s.asks = [];
+      s.min = 1440 + 8 * 60;
+      orderScout(s, t.id, fork);
+      for (let i = 0; i < 20 && t.order; i++) {
         tick(s);
         s.asks = [];
       }
-      t.at = high;
-      t.on = null;
     }
-    for (const r of s.roads.slice(1)) expect(pointOf(m, r.to).alt).toBeGreaterThan(pointOf(m, r.from).alt);
+    const found = s.roads.slice(1);
+    expect(found.length).toBeGreaterThan(0);
+    for (const r of found) expect(pointOf(m, r.to).alt).toBeGreaterThan(pointOf(m, r.from).alt);
+  });
+
+  it('道の途中で隊員が倒れて運搬の上限を超えても、とても遅いが BC へ帰れる', () => {
+    const { s, t } = setup();
+    const l = linksAt(m, 'BCS')[0]!;
+    s.known.push(linkId(l));
+    t.goods.pack = Math.floor(teamAbility(s, t).cap / 10);
+    expect(orderMove(s, t.id, otherEnd(l, 'BCS'))).toEqual({ ok: true });
+    tick(s);
+    expect(t.on).not.toBeNull();
+    const before = teamAbility(s, t).speedLoaded;
+    s.members.find((x) => t.members.includes(x.id) && x.id !== t.leader)!.inj = 3;
+    expect(teamAbility(s, t).load).toBeGreaterThan(teamAbility(s, t).cap);
+    expect(teamAbility(s, t).speedLoaded).toBeGreaterThan(0);
+    expect(teamAbility(s, t).speedLoaded).toBeLessThan(before);
+    expect(orderBC(s, t.id)).toEqual({ ok: true });
+    for (let i = 0; i < 100 && t.at !== 'BCS'; i++) {
+      s.asks = [];
+      tick(s);
+    }
+    expect(t.at).toBe('BCS');
+    expect(t.on).toBeNull();
   });
 
   it('BC に帰り着いた知らせは時計を止めない', () => {

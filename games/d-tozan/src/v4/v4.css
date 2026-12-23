@@ -149,7 +149,7 @@ button.on, button.primary { background: var(--ink); color: #fff; border-color: v
 .mapctl { position: absolute; left: 10px; top: 10px; display: flex; gap: 4px; }
 .mapctl button { min-height: 32px; padding: 2px 12px; font-size: 13px; background: var(--panel); }
 .mapctl button.on { background: var(--ink); }
-.asks.over { position: absolute; left: 10px; right: 10px; bottom: 10px; max-height: 45%; overflow-y: auto; margin: 0; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.notes { position: absolute; left: 10px; bottom: 10px; margin: 0; padding: 4px 10px; list-style: none; max-width: calc(100% - 20px); font-size: 12px; background: rgb(255 255 255 / .88); border-radius: 8px; pointer-events: none; }
 .asks .ask { background: var(--panel); box-shadow: 0 6px 18px rgb(0 0 0 / .22); }
 .legend { color: var(--sub); }
 .op { grid-template-columns: minmax(0, 1fr) 380px; align-items: start; }

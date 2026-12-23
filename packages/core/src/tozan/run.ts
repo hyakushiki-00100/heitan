@@ -124,6 +124,8 @@ export const RULES = {
   amsSlow: 0.7,
   /** 意識のない隊員を運ぶ重さ(kg)と速さの倍率(S130・S134・S151「極端に落ちる」。重さは手本の遺体60kg を借りた。仮) */
   carriedKg: 60,
+  /** 倒れた・弱った隊員のせいで運搬の上限を超えた隊の速さの倍率(S151「速さが極端に落ちる」。値は仮) */
+  carrySlow: 0.2,
   carriedSlow: 0.5,
   /** 睡眠 0〜99(手本の個人画面の「睡眠」)。起きていると1時間に減り、眠ると増える(仮) */
   sleepLoss: 3,
@@ -674,7 +676,11 @@ export function teamAbility(s: RunState, t: Team): TeamAbility {
   const cap = Math.round(teamMembers(s, t).reduce((a, m) => a + (isDown(m) ? 0 : memberCap(m)), 0));
   const load = stockKg(t.goods) + oxyBottles(t) * ITEM.oxy.kg + teamMembers(s, t).filter(isDown).length * RULES.carriedKg;
   // 速度 = 基本速度 ×(1 − 0.5 × 荷重 ÷ 運搬上限)。上限を超えると動けない(手本の画面で検算した式。§3.8)
-  const speedLoaded = load > cap ? 0 : Math.round(speed * (1 - (0.5 * load) / cap));
+  // ただし、全員が元気なら運べた荷なら、倒れた・弱った隊員を運んでとても遅く動く(S151。止めると道の途中で永久に動けなくなる)
+  // 倒れた隊員だけで上限を超えるときは、地点で止まって合流を待つ。道の途中は誰も合流できないので、次の地点までは動ける
+  const fit = teamMembers(s, t).reduce((a, m) => a + RULES.capBase + m.stats.carry * RULES.capPer, 0);
+  const goodsKg = stockKg(t.goods) + oxyBottles(t) * ITEM.oxy.kg;
+  const speedLoaded = cap <= 0 ? 0 : load <= cap ? Math.round(speed * (1 - (0.5 * load) / cap)) : goodsKg <= Math.round(fit) && (load - goodsKg <= cap || t.on) ? Math.round(speed * RULES.carrySlow) : 0;
   return {
     speed,
     speedLoaded,
@@ -844,7 +850,7 @@ function give(s: RunState, t: Team, o: Order): R {
   if (t.members.length > ab.leadCap && !isReturn(o)) return NO(`人数が多すぎて率いられない(${t.members.length}/${ab.leadCap}人)。編成で隊を分ける`);
   // 頂上にはアタックでだけ入れる(S164・S206)
   if (o.to === s.mountain.summit && o.kind !== 'attack') return NO('頂上へはアタックでだけ行ける');
-  if (ab.load > ab.cap) return NO(`荷が重すぎて動けない(${Math.round(ab.load)}/${ab.cap}kg)`);
+  if (ab.speedLoaded === 0 && ab.cap > 0) return NO(`荷が重すぎて動けない(${Math.round(ab.load)}/${ab.cap}kg)`);
   // 中度以上の障害の隊員がいると、山側(上)へは動けない(S133・S141。行き先が今より高い命令を断る)
   const weak = teamMembers(s, t).find(cannotClimb);
   if (weak && pointOf(s.mountain, o.to).alt > altOf(s, t)) return NO(`${weak.name}の具合が悪く、上へは行けない(BC帰還・停止・下のキャンプへ)`);
@@ -1587,7 +1593,6 @@ export function speedNow(s: RunState, t: Team): number {
   return v;
 }
 
-/** 壁を進めるか(S49)。足りなければ「どうしても進めません」と報告して止まる */
 /** from から to へ進むのに要る登壁(0 = 要らない)と壁の種類 */
 export function wallNeed(s: RunState, from: string, to: string): { need: number; ter: Terrain } {
   const l = linkOf(s, from, to);
@@ -1612,6 +1617,7 @@ export function wallOnWay(s: RunState, t: Team, to: string): { at: string; ter: 
   }
   return null;
 }
+/** 壁を進めるか(S49)。足りなければ「どうしても進めません」と報告して止まる */
 function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
   const { need, ter } = wallNeed(s, from, to);
   if (teamAbility(s, t).wall >= need) return true;
