@@ -174,6 +174,37 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     if (o) return `${o.label}(${pname(o.to)}${o.kind === 'move' ? 'へ' : 'で'})${o.kind !== 'move' && 'n' in o ? ` 残り${o.n}` : ''}${t.force ? '・夜も強行' : ''}`;
     return '待機';
   }
+  /** 地図の札に出す、今の状態の短い言葉。向かっている間は「〜へ」、始めたら「〜中」 */
+  function brief(t: Team): string {
+    if (t.lost) return '迷走';
+    if (s.min < t.sleepUntil) return '睡眠中';
+    if (t.eating) return '食事中';
+    if (t.bivouac) return 'ビバーク';
+    if (t.shelter) return '強風待ち';
+    const o = t.order;
+    if (!o) return '待機';
+    switch (o.kind) {
+      case 'move':
+        return o.label === '移動' || o.label === 'キャンプ移動' ? '移動中' : `${o.label}中`;
+      case 'carry':
+        return o.loaded ? '運搬中' : '積みに行く';
+      case 'attack':
+        return 'アタック中';
+      case 'join':
+        return '合流へ';
+      case 'work':
+        return o.working ? '工作中' : '工作へ';
+      case 'scout':
+        return o.left === null ? '探査へ' : '探査中';
+      case 'search':
+        return o.left === null ? '捜索へ' : '捜索中';
+      default: {
+        // キャンプ設営・テント増設・テント撤去・整地工作
+        const what = { キャンプ設営: '設営', テント増設: '増設', テント撤去: '撤去', 整地工作: '整地' }[o.label as string] ?? o.label;
+        return o.left === null ? `${what}へ` : `${what}中`;
+      }
+    }
+  }
   /** 行き先・命令・残りの距離(S224。例「C1↙帰還 109m」) */
   function headText(t: Team): string {
     const h = heading(s, t);
@@ -212,9 +243,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const bw = Math.max(least, Math.max(...xs) - Math.min(...xs));
     const bh = Math.max(least, Math.max(...ys) - Math.min(...ys));
     // 左に地点の名、右に隊の札の余白を空ける
-    const k = Math.min((W - (view === 'all' ? 60 : 190)) / bw, (H - (view === 'all' ? 40 : 100)) / bh);
+    const k = Math.min((W - (view === 'all' ? 60 : 190)) / bw, (H - (view === 'all' ? 40 : 100) - 44) / bh);
     const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
-    const cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+    // 左上の切り替えボタンに地点が隠れないよう、上を 44px 空ける
+    const cy = (Math.max(...ys) + Math.min(...ys)) / 2 - 22 / k;
     return { x: cx - W / k / 2, y: cy - H / k / 2, w: W / k, h: H / k, u: 1 / k };
   }
 
@@ -275,8 +307,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     }
     for (const t of s.teams) {
       const [x, y] = teamXY(t);
-      // 指示のない隊は札に「待機」と出す(着いた知らせで時計を止めないため。d-model-spec §5 #36)
-      const name = `${teamName(s, t)}${t.lost ? '・迷走' : t.order ? '' : '・待機'}`;
+      // 札に今の状態を出す(d-model-spec §5 #36)
+      const name = `${teamName(s, t)}・${brief(t)}`;
       const w = (name.length * 12 + 16) * u;
       // 札は地点の印と他の札を隠さない場所に置く: 右上 → 右下 → 左 → さらに離す
       const free = (tx: number, ty: number) =>
