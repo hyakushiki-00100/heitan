@@ -274,9 +274,9 @@ hyoro/
 
 ### 7.2 その他
 - 兵站を主題にしたゲームは WWI/WWII ものが中心(Quartermaster、Italia 1915–1918、Logistics Battalion、Supply Heroes 等)
-- **戦国時代の兵站を主題にしたブラウザゲームは見つからなかった**(未検証)
+- **戦国時代の兵站を主題にしたブラウザゲームは見つからなかった**(未検証)。荷駄隊が出てくる国盗りゲームはある(2026-12-24。`docs/competitors.md`)
 - 小説では兵糧係が主人公のWeb小説がある(小説家になろう『尾張の飯炊き足軽、信長に拾われる』)。関心の裏付けにはなるが、内容は参考にしない
-- **登山シミュレーションの現行競合: 未調査**(Steam・itch.io・ブラウザゲームサイトで要調査)
+- **登山シミュレーションの現行競合**: 2026-12-24 に検索で調査。D の遊びを全部そろえた作品は見つからず、一番近いのは EverestBaseCamp(Steam、2027年予定)。各ページは未確認(`docs/competitors.md`)
 - 着手前にやること: CrazyGames / Poki / itch.io / Steam で「logistics」「supply」「samurai」「sengoku」「mountaineering」「expedition」「climbing management」を検索し、`docs/competitors.md` に残す
 
 ---
