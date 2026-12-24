@@ -2,7 +2,7 @@
 // キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気・天気(1f)・アタック・合流・撤収・結果(作戦日誌・ゴミ・余剰)。番号は docs/d-checklist.md。
 import { type TMountain, isStop, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
 import { ailmentTerm, reading, term } from './glossary';
-import { pentagon } from './pentagon';
+import { campPentagon, pentagon } from './pentagon';
 import { terrainImage } from './terrain';
 import { type Tip, type Tutor, nextTip, tipBox } from './tutorial';
 import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
@@ -589,16 +589,23 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${term(p.t)}${p.good ? `・${term('キャンプ適地')}` : ''}</span>
       <span class="k">風速 ${windAt(s, pt)}m/s 気温 ${tempAt(s, pt)}℃</span>
       <span class="k">${tentText(pt)}</span>
-      ${s.camps.includes(pt) ? campLine(pt) : ''}
-      ${gauge('雪崩の安全度', p.av)}${gauge('落石の安全度', p.rock)}
+      ${s.camps.includes(pt) ? campLine(pt) : `${gauge('雪崩の安全度', p.av)}${gauge('落石の安全度', p.rock)}`}
       ${ways ? `<span class="k">分かっている道: ${ways}</span>` : ''}
       <button type="button" class="small quiet" data-ptclose="1">閉じる</button></div>`;
   }
 
-  /** キャンプの窓(S230): 収容人数・食料(食数)・総荷重量 */
+  /** キャンプの窓(S230): テント・収容人数・雪崩と落石の安全度・食料(食数)・総荷重量と、五角形 */
   function campLine(id: string): string {
     const c = campStats(s, id);
-    return `<span class="k">収容 ${c.beds}人・食料 ${c.meals}食・総荷重量 ${c.kg}kg</span>`;
+    const rows: [string, string][] = [
+      ['テント', `${c.tents}張`],
+      ['収容', `${c.beds}人`],
+      [term('安全度', '雪崩安全'), `${c.av}%`],
+      [term('安全度', '落石安全'), `${c.rock}%`],
+      ['食料', `${c.meals}食`],
+      [term('総荷重量'), `${c.kg}kg`],
+    ];
+    return `<div class="abil">${campPentagon(c)}<dl class="ab">${rows.map(([name, v]) => `<div><dt>${name}</dt><dd>${v}</dd></div>`).join('')}</dl></div>`;
   }
 
   /** 天気(S100・S102。天気図の中身は手本で分かっていないので、天気・雲・風・気圧の向きだけ出す。仮) */
