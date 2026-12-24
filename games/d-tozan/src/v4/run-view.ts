@@ -65,6 +65,7 @@ import {
   useOxygen,
   tod,
   workLeft,
+  usable,
   wallNeed,
   wallOnWay,
 } from '../../../../packages/core/src/tozan/run';
@@ -95,9 +96,9 @@ const PICK_HELP = {
   scout: '地図で探査を始める地点を選んでください(BC と、見つけた道の端)。隊はそこへ行ってから探査します。',
   work: '地図で工作を始める地点を選んでください。そこから確定した道を上へ工作します。',
   camp: '張るテントの数を決めて、地図でキャンプを作る地点を選んでください(1張につき2時間かかります)。張れる数は地点の窓の「設置/最大」で分かります。',
-  tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください。',
+  tentAdd: '張るテントの数を決めて、地図でキャンプを選んでください(1張につき2時間)。キャンプに置いてあるテントから先に使い、足りない分は隊の荷から使います。',
   tentDel: '撤去するテントの数を決めて、地図でキャンプを選んでください。撤去したテントは隊が持ちます。',
-  level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。',
+  level: '使う整地セットの数を決めて、地図で地点を選んでください。何張増えるかはやってみないと分かりません。キャンプに置いてある分から先に使います。',
   carry: '運ぶ物と数を決めて、地図で積む地点を選んでください。',
   carry2: '地図で行き先を選んでください。着いたら止まって次の指示を待ちます(置く数は着いてから)。',
 } as const;
@@ -824,8 +825,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       if (want) picking = picking === want || (want === 'carry' && picking === 'carry2') ? null : want;
       if (want || d.o === 'cancel') joining = searching = false;
       // 数の初めの値: 持っている数(テント増設・整地)、張ってある数は地点ごとなので1、運搬は1
-      if (picking === 'tentAdd' || picking === 'camp') count = Math.max(1, t.goods.tent);
-      else if (picking === 'level') count = Math.max(1, t.goods.level);
+      if (picking === 'camp') count = Math.max(1, t.goods.tent);
+      // 増設・整地は、いるキャンプに置いてある分も使える。増設は張れる残りまで
+      else if (picking === 'tentAdd') count = Math.max(1, Math.min(usable(s, t, t.at, 'tent'), s.camps.includes(t.at) ? tentCap(s, t.at) - (s.tents[t.at] ?? 0) : Infinity));
+      else if (picking === 'level') count = Math.max(1, usable(s, t, t.at, 'level'));
       else if (picking) count = 1;
       else if (d.o === 'cancel') picking = null;
       else if (d.o === 'join') {

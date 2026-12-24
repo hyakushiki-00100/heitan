@@ -1201,13 +1201,22 @@ export function orderCamp(s: RunState, teamId: string, at: string, n = 1): R {
   return give(s, t, { kind: 'camp', to: at, label: 'キャンプ設営', n, left: null });
 }
 /** テント増設・撤去(S19・S83)。n 張。BC のテントも撤去できる */
+/** その地点の作業に使える数: 隊の荷 + そこのキャンプに置いてある分(U 2026-12-24。d-model-spec §5 #42) */
+export const usable = (s: RunState, t: Team, at: string, item: 'tent' | 'level'): number => t.goods[item] + (s.camps.includes(at) ? (s.stock[at]?.[item] ?? 0) : 0);
+/** 1つ使う。キャンプに置いてある分から先に使う */
+function useOne(s: RunState, t: Team, at: string, item: 'tent' | 'level'): void {
+  const here = s.camps.includes(at) ? s.stock[at] : undefined;
+  if (here && here[item] > 0) here[item]--;
+  else t.goods[item]--;
+}
+const lack = (s: RunState, t: Team, at: string, item: 'tent' | 'level', name: string): string => `${name}が足りない(隊の荷 ${t.goods[item]}・キャンプ ${usable(s, t, at, item) - t.goods[item]})`;
 export function orderTent(s: RunState, teamId: string, at: string, n: number, add: boolean): R {
   const t = team(s, teamId);
   if (!t) return NO('隊がない');
   if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
   if (add) {
     if (!s.camps.includes(at)) return NO('キャンプのある地点だけ(先にキャンプ設営)');
-    if (t.goods.tent < n) return NO('持っているテントが足りない');
+    if (usable(s, t, at, 'tent') < n) return NO(lack(s, t, at, 'tent', 'テント'));
     if ((s.tents[at] ?? 0) + n > tentCap(s, at)) return NO(`張れるのはあと ${Math.max(0, tentCap(s, at) - (s.tents[at] ?? 0))} 張(設置${s.tents[at] ?? 0}/最大${tentCap(s, at)}。整地で増やせることがある)`);
   } else {
     if ((s.tents[at] ?? 0) < n) return NO('張ってあるテントが足りない');
@@ -1225,7 +1234,7 @@ export function orderLevel(s: RunState, teamId: string, at: string, n: number): 
   if (!Number.isInteger(n) || n < 1) return NO('数は1以上');
   // 整地できるか・どこまでできるかは、やってみて分かる(隊員が知らせてくる)。一度分かった所は命令の時に断る
   if (s.levelKnown.includes(at) && (s.leveled[at] ?? 0) >= levelMax(s, at)) return NO(levelMax(s, at) > 0 ? 'これ以上の整地は不可能' : 'ここは整地できない');
-  if (t.goods.level < n) return NO('持っている整地セットが足りない');
+  if (usable(s, t, at, 'level') < n) return NO(lack(s, t, at, 'level', '整地セット'));
   return give(s, t, { kind: 'level', to: at, label: '整地工作', n, left: null });
 }
 /** 運搬(S88・S89): どこから・どこへ・何をいくつ。携帯食料は運べない(食料パックだけ) */
@@ -1263,8 +1272,8 @@ function jobDone(s: RunState, t: Team): void {
     return;
   } else if (o.kind === 'tent') {
     if (o.label === 'テント増設') {
-      if (t.goods.tent < 1 || (s.tents[at] ?? 0) >= tentCap(s, at)) return stopJob(s, t, (s.tents[at] ?? 0) >= tentCap(s, at) ? `これ以上テントを張る場所がない(${s.tents[at] ?? 0}張)` : 'テントを使い切った');
-      t.goods.tent--;
+      if (usable(s, t, at, 'tent') < 1 || (s.tents[at] ?? 0) >= tentCap(s, at)) return stopJob(s, t, (s.tents[at] ?? 0) >= tentCap(s, at) ? `これ以上テントを張る場所がない(${s.tents[at] ?? 0}張)` : 'テントを使い切った');
+      useOne(s, t, at, 'tent');
       s.tents[at] = (s.tents[at] ?? 0) + 1;
     } else {
       if ((s.tents[at] ?? 0) < 1) return stopJob(s, t, '撤去するテントがない');
@@ -1288,12 +1297,12 @@ function jobDone(s: RunState, t: Team): void {
     const rng = new Rng(s.rngState);
     const g = RULES.levelGain[Math.floor(rng.next() * RULES.levelGain.length)]!;
     s.rngState = rng.state;
-    t.goods.level--;
+    useOne(s, t, at, 'level');
     const before = s.leveled[at] ?? 0;
     s.leveled[at] = Math.min(levelMax(s, at), before + g);
     o.n--;
     if (s.leveled[at]! >= levelMax(s, at)) return stopJob(s, t, `これ以上の整地は不可能(テントは ${tentCap(s, at)} 張まで)`);
-    if (o.n > 0 && t.goods.level > 0) {
+    if (o.n > 0 && usable(s, t, at, 'level') > 0) {
       o.left = RULES.levelMin;
       return;
     }

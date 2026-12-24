@@ -4,7 +4,7 @@ import m0 from '../../../games/d-tozan/data/mountain1.json';
 import m1 from '../../../games/d-tozan/data/mountain2.json';
 import { type TMountain, linkId, linkM, linkTerrain, linksAt, otherEnd, pointOf, scoutWay } from '../src/tozan/map';
 import { autoBuy, chooseBC, chooseMonth, createPlan, joinAll } from '../src/tozan/plan';
-import { RULES, WALL_NEED, answer, newTeam, orderBC, orderMove, orderScout, startRun, teamAbility, tick, wallOnWay, weatherNow } from '../src/tozan/run';
+import { RULES, WALL_NEED, answer, newTeam, orderBC, orderLevel, orderMove, orderScout, orderTent, startRun, teamAbility, tick, wallOnWay, weatherNow } from '../src/tozan/run';
 
 const m = m0 as unknown as TMountain;
 
@@ -146,5 +146,33 @@ describe('探査・知らせ・荷', () => {
     tick(s);
     expect(t.order).toBeNull();
     expect(s.asks.some((a) => a.text?.includes('荷が重すぎて'))).toBe(true);
+  });
+
+  it('キャンプに置いてあるテント・整地セットで、増設・整地ができる。置いてある分から先に使う', () => {
+    const { s, t } = setup();
+    const at = m.points.find((p) => p.name === '雪の台地')!.id;
+    s.camps.push(at);
+    s.tents[at] = 1;
+    s.stock[at] = { ...s.stock.BCS!, pack: 0, oxy: 0, tent: 1, rope: 0, wall: 0, level: 1, meal: 0 };
+    t.at = at;
+    const run = () => {
+      for (let i = 0; i < 60 && t.order; i++) {
+        s.asks = [];
+        tick(s);
+      }
+      s.asks = [];
+      Object.assign(t, { order: null, bivouac: false });
+    };
+    expect(orderTent(s, t.id, at, 2, true)).toEqual({ ok: false, why: 'テントが足りない(隊の荷 0・キャンプ 1)' });
+    t.goods.tent = 1;
+    expect(orderTent(s, t.id, at, 1, true)).toEqual({ ok: true });
+    run();
+    expect([s.tents[at], s.stock[at]!.tent, t.goods.tent]).toEqual([2, 0, 1]);
+    expect(orderTent(s, t.id, at, 1, true)).toEqual({ ok: true });
+    run();
+    expect([s.tents[at], s.stock[at]!.tent, t.goods.tent]).toEqual([3, 0, 0]);
+    expect(orderLevel(s, t.id, at, 1)).toEqual({ ok: true });
+    run();
+    expect([s.stock[at]!.level, t.goods.level]).toEqual([0, 0]);
   });
 });
