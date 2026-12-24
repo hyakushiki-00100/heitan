@@ -668,13 +668,20 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
 
   function render(): void {
     if (dragging) return;
-    const t = team(s, sel) ?? s.teams[0]!;
-    sel = t.id;
     if (s.ended) {
       top.innerHTML = `<span class="clock">${clock(s)}</span><span class="k">作戦終了</span> <button type="button" data-copylog="1" class="quiet">記録コピー</button><span class="k">${esc(copied)}</span>`;
       app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${resultView()}`;
       return;
     }
+    // 全員が病院へ送られて隊が1つも無い: 命令を出す隊の窓が無いので、撤収だけを出す
+    if (!s.teams.length) {
+      stop();
+      top.innerHTML = `<span class="clock">${clock(s)}</span> <button type="button" data-copylog="1" class="quiet">記録コピー</button><span class="k">${esc(copied)}</span>`;
+      app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}<div class="ask"><p><b>動ける隊員がいなくなりました</b> 全員が麓の病院へ送られました。作戦を終えます。山に残したテント・物資はゴミになり、来年の協賛金が減ります。</p><div class="row"><button type="button" data-wdok="1">撤収する</button></div></div><p class="msg warn" role="status">${esc(msg)}</p><ol class="log">${s.log.slice(-60).reverse().map((l) => `<li><time>${clockAt(l.min)}</time>${esc(l.text)}</li>`).join('')}</ol>`;
+      return;
+    }
+    const t = team(s, sel) ?? s.teams[0]!;
+    sel = t.id;
     top.innerHTML = `<span class="clock">${clock(s)}</span><span class="wx">${weatherText()}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s ${tempAt(s, s.bc)}℃</span>
       <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
       <button type="button" data-speed="1" class="quiet" title="時間の進む速さ">${speed === 'fast' ? '速い' : '普通'}</button>

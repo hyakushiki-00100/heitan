@@ -9,6 +9,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "balance": "vite-node scripts/balance.ts",
+    "balance:tozan": "vite-node scripts/balance-tozan.ts",
     "screenshots": "vite-node scripts/screenshots.ts",
     "package": "vite-node scripts/package.ts"
   },

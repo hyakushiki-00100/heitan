@@ -2607,6 +2607,8 @@ function hazards(s: RunState): void {
   const dark = isDark(s);
   const here = new Map<string, Team[]>();
   for (const t of s.teams) {
+    // 全員が重傷で隊を去った隊には、もう災害を起こさない(知らせるたびに時計が止まるだけなので)
+    if (teamMembers(s, t).every((m) => m.out)) continue;
     const p = spot(s, t);
     here.set(p, [...(here.get(p) ?? []), t]);
   }
@@ -2625,6 +2627,7 @@ function hazards(s: RunState): void {
     if (snowy(s) && p !== s.bc && P.av < 100 && (s.tents[p] ?? 0) > 0 && roll(s) < RULES.snowTent * ((100 - P.av) / 100) * w.av * h) breakTents(s, p, 1, '降り積もった雪の重みで');
   }
   for (const t of s.teams) {
+    if (teamMembers(s, t).every((m) => m.out)) continue;
     if (t.lost) {
       if (roll(s) < RULES.lostFind * (dark ? 0.3 : 1) * (snowy(s) ? 0.5 : 1) * h) {
         t.lost = false;
