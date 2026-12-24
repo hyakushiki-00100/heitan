@@ -219,4 +219,21 @@ describe('事故のあとの動き(2026-12-24 の試遊の記録から)', () => 
     RULES.fbRate = 0;
     RULES.lostFind = 0.1;
   });
+  it('動いていない隊の凍傷は、風を半分しか受けない分だけ遅く溜まる', () => {
+    const gain = (still: number) => {
+      const { s, t } = setup();
+      const old = RULES.stillWind;
+      Object.assign(RULES, { fbRate: 0.8, lostFind: 0, stillWind: still });
+      s.windDay = Array.from({ length: 150 }, () => 30);
+      s.month = 10;
+      t.at = top;
+      t.lost = true;
+      for (let i = 0; i < 6; i++) tick(s);
+      Object.assign(RULES, { fbRate: 0, lostFind: 0.1, stillWind: old });
+      return s.members.find((x) => x.id === t.leader)!.fb;
+    };
+    expect(RULES.stillWind).toBe(0.5);
+    expect(gain(0.5)).toBeGreaterThan(0);
+    expect(gain(0.5)).toBeLessThan(gain(1));
+  });
 });

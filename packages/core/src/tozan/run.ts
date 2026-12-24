@@ -152,6 +152,8 @@ export const RULES = {
   /** 夜と朝(10時まで)の冷え込み(℃。wiki「朝方は気温が低く進行が早い」)と、風1m/s あたりの冷え(℃) */
   coldNight: 6,
   coldWind: 0.3,
+  /** 動いていない隊(風をよけている・迷走・ビバークなど)が受ける風の割合(U 2026-12-24。§5 #44) */
+  stillWind: 0.5,
   /** テントで休んでいると1時間に減る蓄積(BC・ほか) */
   fbHealBC: 4,
   fbHeal: 2,
@@ -1967,7 +1969,7 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
   // 凍傷の寒さ(S114・S127・S236): 気温(高さ・月・天気)+夜と朝の冷え込み+風。テントの中は風がなく暖かい
   const inTent = !walked && sheltered(s, t);
   // 夜と朝の冷え込みは気温(tempAtAlt)に入っている
-  const cold = -tempAtAlt(s, alt) + (inTent ? -RULES.fbTent : RULES.coldWind * windAt(s, t.on ? t.on.from : t.at));
+  const cold = -tempAtAlt(s, alt) + (inTent ? -RULES.fbTent : RULES.coldWind * (walked ? 1 : RULES.stillWind) * windAt(s, t.on ? t.on.from : t.at));
   const bivouac = !walked && !inTent && (t.bivouac || sleeping);
   const atBC = t.at === s.bc && !t.on;
   for (const m of ms) {
