@@ -3,6 +3,7 @@
 import { type TMountain, isStop, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
 import { ailmentTerm, reading, term } from './glossary';
 import { terrainImage } from './terrain';
+import { type Tip, type Tutor, nextTip, tipBox } from './tutorial';
 import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
 import { summaryOf } from '../../../../packages/core/src/tozan/record';
 import {
@@ -120,13 +121,17 @@ const MENU_TERMS: Record<Menu, string[]> = {
 const NEEDS_COUNT: Pick[] = ['camp', 'tentAdd', 'tentDel', 'level', 'carry'];
 
 /** onNext: 結果の画面の「次の年へ」(第3期 3b。P9)。extra: 結果の画面に足す表彰など(3c。年をまたぐ記録を知っている側が作る) */
-export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, onNext?: () => void, extra?: () => string): void {
+export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, onNext?: () => void, extra?: () => string, tutor?: Tutor): void {
   const m: TMountain = s.mountain;
   let sel: string = s.teams[0]!.id;
   let running = false;
   let timer = 0;
   let speed: Speed = loadSpeed();
   let autoResume = false;
+  /** いま出している教え(最初の遠征だけ)。出ている間は時計を止める */
+  let tip: Tip | null = null;
+  /** 新しい教えを、描いた後に見える所へ出す */
+  let showTip = false;
   const uiLog: { min: number; text: string }[] = [];
   let copied = '';
   let logShown = '';
@@ -675,8 +680,19 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       .join('')}</div></div>`;
   }
 
+  /** 出す教えがあれば1つ選ぶ。動いていた時計は止め、読み終えたら(連絡が無ければ)自動で再開する */
+  function pickTip(): void {
+    if (tip || !tutor?.on() || s.ended || !s.teams.length) return;
+    tip = nextTip(s, tutor.seen());
+    showTip = !!tip;
+    if (tip && running) {
+      autoResume = true;
+      stop();
+    }
+  }
   function render(): void {
     if (dragging) return;
+    pickTip();
     if (s.ended) {
       top.innerHTML = `<span class="clock">${clock(s)}</span><span class="k">作戦終了</span> <button type="button" data-copylog="1" class="quiet">記録コピー</button><span class="k">${esc(copied)}</span>`;
       app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${resultView()}`;
@@ -692,7 +708,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const t = team(s, sel) ?? s.teams[0]!;
     sel = t.id;
     top.innerHTML = `<span class="clock">${clock(s)}</span><span class="wx">${weatherText()}</span><span class="k">${isDark(s) ? '夜' : '昼'}・BC の風 ${windAt(s, s.bc)}m/s ${tempAt(s, s.bc)}℃</span>
-      <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
+      <button type="button" data-run="1" class="${running ? 'on' : ''}" ${s.asks.length || tip ? 'disabled' : ''}>${running ? '■ 止める' : '▶ 進める'}</button>
       <button type="button" data-speed="1" class="quiet" title="時間の進む速さ">${speed === 'fast' ? '速い' : '普通'}</button>
       <button type="button" data-copylog="1" class="quiet" title="記録をコピー(試遊の調べ用)">記録コピー</button><span class="k">${esc(copied)}</span>`;
     const tabs = s.teams.map((u) => `<button type="button" data-tm="${u.id}" class="${u.id === sel ? 'on' : 'quiet'}">${teamName(s, u)}</button>`).join('');
@@ -707,13 +723,19 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     // 無線は地図を隠さない場所に出す: PC は右の列の上、スマホは地図の上
     const wide = window.innerWidth > 860;
     const okOnly = s.asks.filter(isOkOnly).length;
-    const radio = s.asks.length
+    const lesson = tip ? tipBox(tip) : '';
+    const radio = lesson + (s.asks.length
       ? `<div class="asks">${okOnly > 1 ? `<button type="button" class="okall" data-okall="1">知らせ${okOnly}件をまとめて了解</button>` : ''}${s.asks.map(askBox).join('')}</div>`
-      : '';
+      : '');
     const views = (Object.keys(VIEWS) as View[]).map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}">${VIEWS[v]}</button>`).join('');
     app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}${view === 'zoom' && pan ? '<button type="button" data-view="zoom">隊に戻る</button>' : ''}</div>${notes()}</div>
       <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>${term('確定', '確定した道')} <span class="lg work"></span>${term('工作', '工作済み')} <span>▲ キャンプ</span></p><ol class="log">${logs}</ol></div>
       <div class="side">${wide ? radio : ''}<div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
+    if (showTip) {
+      showTip = false;
+      const r = app.querySelector('.lesson')?.getBoundingClientRect();
+      if (r && (r.top < 0 || r.bottom > window.innerHeight)) window.scrollBy(0, r.top - 12);
+    }
   }
   /** 時計を止めずに流した知らせ: 地図の端に、2時間前までの新しい3件(d-model-spec §5 #36) */
   function notes(): string {
@@ -783,7 +805,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   }
   /** 返事の後、知らせだけで止まっていた時計を動かす */
   function resume(): void {
-    if (!autoResume || s.asks.length || s.ended) return;
+    if (!autoResume || tip || s.asks.length || s.ended) return;
     autoResume = false;
     running = true;
     timer = window.setTimeout(step, delay());
@@ -842,7 +864,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
 
   app.onclick = top.onclick = (e) => {
     if (dragged) return;
-    let el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-menu],[data-okall],[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view]');
+    let el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-menu],[data-okall],[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view],[data-tip]');
     // 地図の上は、印が重なっていても、押した場所にいちばん近い地点を選ぶ(隊の札を押したときは隊)
     const near = el?.dataset.tm ? null : nearestPoint(e);
     if (near) el = app.querySelector<SVGElement>(`svg.map [data-pt="${near}"]`) ?? el;
@@ -856,7 +878,13 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const t = team(s, sel)!;
     msg = '';
     copied = '';
-    if (d.menu) {
+    if (d.tip) {
+      if (tip) tutor?.done(tip.id);
+      if (d.tip === 'off') tutor?.set(false);
+      tip = null;
+      pickTip();
+      resume();
+    } else if (d.menu) {
       menu = menu === d.menu ? null : (d.menu as Menu);
       picking = null;
       joining = searching = false;
@@ -897,7 +925,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     else if (d.run) {
       autoResume = false;
       if (running) stop();
-      else if (!s.asks.length) {
+      else if (!s.asks.length && !tip) {
         running = true;
         timer = window.setTimeout(step, delay());
       }

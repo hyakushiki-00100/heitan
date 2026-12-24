@@ -30,6 +30,7 @@ import { setupGlossary, term } from './glossary';
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
 import { terrainImage } from './terrain';
+import { fill, makeTutor, tipBox, tipOf } from './tutorial';
 import { type RunState, startRun } from '../../../../packages/core/src/tozan/run';
 import { type Campaign, type YearRecord, bcCounts, closeYear, evaluationOf, firstSummit, openMountains, isCampaign, newCampaign, planOf, recruit, rename, upgradeCampaign, yearsOf } from '../../../../packages/core/src/tozan/campaign';
 import { awardsOf, clipOf, counts, titleOf } from '../../../../packages/core/src/tozan/record';
@@ -60,6 +61,8 @@ const save = () => saveJson(SAVE_KEY, campaign);
 let plan: Plan = planOf(campaign, mountain);
 /** 1年が経ったときの記録(新年度の画面に出す) */
 let lastYear: YearRecord | null = null;
+/** 最初の遠征の短い教え。最初の画面で切り替えられる */
+const tutor = makeTutor(() => campaign.history.length === 0);
 let screen: Screen = 'title';
 let msg = '';
 /** 作戦が始まったら、計画の画面のクリックは受けない */
@@ -75,6 +78,7 @@ function go(s: Screen): void {
   screen = s;
   msg = '';
   render();
+  window.scrollTo(0, 0);
 }
 
 function renderSteps(): void {
@@ -95,7 +99,8 @@ function titleView(): string {
       : `<button type="button" disabled>${x.label}<small>${x.later}</small></button>`,
   ).join('');
   const ev = evaluationOf(campaign);
-  return `<p class="k">${campaign.year}年目・登録 ${campaign.roster.length}人・隊の評価 ${ev.grade}/15・${esc(titleOf(ev.grade))}</p><div class="menu">${bs}</div>`;
+  return `<p class="k">${campaign.year}年目・登録 ${campaign.roster.length}人・隊の評価 ${ev.grade}/15・${esc(titleOf(ev.grade))}</p><div class="menu">${bs}</div>
+    <p class="k teach"><label><input type="checkbox" data-teach="1" ${tutor.on() ? 'checked' : ''}> はじめての人向けの教えを出す(次の遠征の間だけ)</label></p>`;
 }
 
 const back = '<div class="row"><button type="button" data-go="title">もどる</button></div>';
@@ -184,6 +189,8 @@ function newYearView(): string {
 function nextYear(s: RunState): void {
   const r = closeYear(campaign, plan, s);
   lastYear = r.ok ? r.record : null;
+  // 教えは1回の遠征だけ
+  tutor.set(false);
   save();
   plan = planOf(campaign, mountain);
   started = false;
@@ -319,7 +326,8 @@ function render(): void {
   renderSteps();
   document.getElementById('title')!.textContent = `${mountain.name} 遠征`;
   const v: Record<Screen, () => string> = { title: titleView, bc: bcView, month: monthView, party: partyView, budget: budgetView, newyear: newYearView, record: recordView, roster: rosterView };
-  app.innerHTML = v[screen]();
+  const tip = tutor.on() && !tutor.seen().includes(screen) ? tipOf(screen) : undefined;
+  app.innerHTML = (tip ? tipBox(fill(tip, plan.party.length || plan.roster.length)) : '') + v[screen]();
 }
 
 function buyBy(k: Item, n: number): void {
@@ -330,9 +338,14 @@ function buyBy(k: Item, n: number): void {
 
 document.addEventListener('click', (e) => {
   if (started) return;
-  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-mountain],[data-month],[data-act],[data-buy],[data-hire],[data-rename]');
+  const t = (e.target as Element).closest<HTMLElement | SVGElement>('[data-go],[data-bc],[data-mountain],[data-month],[data-act],[data-buy],[data-hire],[data-rename],[data-tip]');
   if (!t) return;
   const d = t.dataset;
+  if (d.tip) {
+    if (d.tip === 'off') tutor.set(false);
+    else tutor.done(screen);
+    return render();
+  }
   if (d.go) return go(d.go as Screen);
   if (d.hire) {
     const r = recruit(campaign, d.hire);
@@ -388,7 +401,7 @@ document.addEventListener('click', (e) => {
       stepsNav.innerHTML = '';
       {
         const s = startRun(plan, Date.now() % 100000, campaign.knowledge[mountain.id]);
-        startOperation(s, app, stepsNav, () => nextYear(s), () => resultAwards(s));
+        startOperation(s, app, stepsNav, () => nextYear(s), () => resultAwards(s), tutor);
       }
       return;
     case 'reset':
@@ -399,6 +412,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (started) return;
   const t = e.target as HTMLInputElement;
+  if (t.dataset.teach) return tutor.set(t.checked);
   if (t.dataset.join) {
     const r = setJoin(plan, t.dataset.join, t.checked);
     msg = r.ok ? '' : r.why;

@@ -186,3 +186,8 @@ button.on, button.primary { background: var(--ink); color: #fff; border-color: v
 .glossary dt .k { font-weight: 400; }
 .glossary dd { margin: 2px 0 0; font-size: 14px; }
 @media (max-width: 860px) { #top #steps { order: 3; flex-basis: 100%; align-items: center; } }
+
+/* はじめての人向けの教え */
+.lesson { border: 2px solid var(--blue); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; background: var(--panel); }
+.lesson p { margin: 0 0 6px; }
+.teach { max-width: 360px; margin: 0 auto; }
