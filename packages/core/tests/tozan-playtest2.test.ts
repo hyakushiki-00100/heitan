@@ -176,3 +176,47 @@ describe('探査・知らせ・荷', () => {
     expect([s.stock[at]!.level, t.goods.level]).toEqual([0, 0]);
   });
 });
+
+describe('事故のあとの動き(2026-12-24 の試遊の記録から)', () => {
+  const ridge = m.links.find((l) => linkTerrain(m, l, l.a) === '稜線' && pointOf(m, l.a).alt !== pointOf(m, l.b).alt)!;
+  const top = pointOf(m, ridge.a).alt > pointOf(m, ridge.b).alt ? ridge.a : ridge.b;
+  const foot = otherEnd(ridge, top);
+  const go = (from: string, to: string) => {
+    const { s, t } = setup();
+    s.windDay = Array.from({ length: 150 }, () => 40);
+    for (const x of s.members) x.stats.climb = 20;
+    s.known.push(linkId(ridge));
+    t.at = from;
+    t.force = true;
+    expect(orderMove(s, t.id, to).ok).toBe(true);
+    let blocked = false;
+    for (let i = 0; i < 20 && t.at !== to && !blocked; i++) {
+      tick(s);
+      blocked = s.asks.some((a) => a.text?.includes('風が強すぎて'));
+      s.asks = [];
+    }
+    return { blocked, arrived: t.at === to };
+  };
+  it('若手だけの隊は、強風の稜線を登れないが、下りは通れる', () => {
+    expect(go(foot, top)).toEqual({ blocked: true, arrived: false });
+    expect(go(top, foot)).toEqual({ blocked: false, arrived: true });
+  });
+  it('迷走中の隊には、凍傷が進んでも、できない下ろし方を聞かない', () => {
+    const { s, t } = setup();
+    RULES.fbRate = 50;
+    RULES.lostFind = 0;
+    t.at = top;
+    t.lost = true;
+    s.month = 10;
+    const kinds = new Set<string>();
+    for (let i = 0; i < 30; i++) {
+      s.asks = [];
+      tick(s);
+      for (const a of s.asks) if (a.team === t.id) kinds.add(a.kind);
+    }
+    expect(s.members.filter((x) => t.members.includes(x.id)).some((x) => x.fbLv >= 2)).toBe(true);
+    expect(kinds.has('hurt') || kinds.has('mild')).toBe(false);
+    RULES.fbRate = 0;
+    RULES.lostFind = 0.1;
+  });
+});

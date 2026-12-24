@@ -1635,8 +1635,9 @@ function wallOk(s: RunState, t: Team, from: string, to: string): boolean {
   return false;
 }
 
-/** 若手だけの隊は、強風の日に稜線を進めない(S123。境目は仮)。止まって知らせる */
+/** 若手だけの隊は、強風の日に稜線を先へ(上へ)進めない(S123。境目は仮)。下りは通れる(遅く、滑落しやすいまま。§5 #43)。止まって知らせる */
 function windOk(s: RunState, t: Team, from: string, to: string): boolean {
+  if (pointOf(s.mountain, to).alt <= pointOf(s.mountain, from).alt) return true;
   const ter = linkTerrain(s.mountain, linkOf(s, from, to), from);
   if (TERRAIN[ter].cls !== '稜線' || windAt(s, from) < RULES.windSlow) return true;
   if (teamMembers(s, t).some((m) => eff(m, 'climb') >= RULES.youngClimb)) return true;
@@ -2092,6 +2093,8 @@ function worse(s: RunState, t: Team, m: RMember, what: 'ams' | 'fb' | 'ill'): vo
   const name = what === 'ams' ? '高度障害' : '凍傷';
   log(s, `${m.name}: ${name}(${['', '軽度', '中度', '重度'][lv]})`);
   if (lv === 1) {
+    // 迷走中は続けるも中断するもないので、知らせるだけ
+    if (t.lost) return notice(s, t, `${m.name}が軽い${name}になった`);
     if (what === 'ams') s.asks.push({ kind: 'ams', team: t.id, member: m.id, text: `${m.name}が軽い高度障害になった(頭が痛い)` });
     else s.asks.push({ kind: 'mild', team: t.id, member: m.id, text: `${m.name}の指先がしもやけになった(軽い凍傷)` });
     return;
@@ -2108,6 +2111,8 @@ function worse(s: RunState, t: Team, m: RMember, what: 'ams' | 'fb' | 'ill'): vo
 function stopForHurt(s: RunState, t: Team, m: RMember, text: string): void {
   t.order = null;
   t.path = [];
+  // 迷走中は動けないので、下ろし方は聞かずに知らせるだけ
+  if (t.lost) return report(s, t, text);
   s.asks.push({ kind: 'hurt', team: t.id, member: m.id, text });
 }
 /** 意識を失った(気絶・昏睡)。動いていれば止めて聞く */
