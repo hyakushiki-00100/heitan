@@ -207,7 +207,7 @@ describe('事故のあとの動き(2026-12-24 の試遊の記録から)', () => 
     RULES.lostFind = 0;
     t.at = top;
     t.lost = true;
-    s.month = 10;
+    s.month = 1;
     const kinds = new Set<string>();
     for (let i = 0; i < 30; i++) {
       s.asks = [];
@@ -218,6 +218,18 @@ describe('事故のあとの動き(2026-12-24 の試遊の記録から)', () => 
     expect(kinds.has('hurt') || kinds.has('mild')).toBe(false);
     RULES.fbRate = 0;
     RULES.lostFind = 0.1;
+  });
+  it('冬でも、BC のテントにいるだけなら凍傷にならない', () => {
+    const { s } = setup();
+    RULES.fbRate = 0.8;
+    s.month = 1;
+    for (let i = 0; i < 144 * 2; i++) {
+      s.asks = [];
+      tick(s);
+    }
+    RULES.fbRate = 0;
+    expect(s.teams.every((t) => t.at === s.bc)).toBe(true);
+    expect(s.members.every((x) => x.fb === 0 && x.fbLv === 0)).toBe(true);
   });
   it('動いていない隊の凍傷は、風を半分しか受けない分だけ遅く溜まる', () => {
     const gain = (still: number) => {

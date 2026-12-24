@@ -2011,7 +2011,8 @@ function health(s: RunState, t: Team, walked: boolean, sleeping: boolean, bed: n
     }
     // 凍傷(S114・S126〜S130・S236)。外気にさらされていると溜まり、境目を超えると1段階進む。
     // テントの中でも寒い所では溜まるが、段階は進まない(出発した直後に進む。wiki)。暖かいテントで休むと減って治る
-    const fbRate = Math.max(0, cold - RULES.fbFrom) * RULES.fbRate * (bivouac ? RULES.fbBivouac : 1) * (m.ams ? RULES.fbAms : 1) * (breathing ? RULES.amsOxy : 1) * (1.25 - m.stats.stamina / 200);
+    // BC のテントの中では溜まらない(冬に、出発した日に BC で全員が凍傷になっていた。d-model-spec §5 #45)
+    const fbRate = inTent && atBC ? 0 : Math.max(0, cold - RULES.fbFrom) * RULES.fbRate * (bivouac ? RULES.fbBivouac : 1) * (m.ams ? RULES.fbAms : 1) * (breathing ? RULES.amsOxy : 1) * (1.25 - m.stats.stamina / 200);
     if (fbRate > 0) {
       m.fb += fbRate * h;
       const lv = RULES.fbLevels.filter((x) => m.fb >= x).length;

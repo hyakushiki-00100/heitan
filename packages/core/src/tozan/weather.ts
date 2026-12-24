@@ -22,7 +22,7 @@ export const MONTH_BAD: Record<number, number> = { 3: 0.4, 4: 0.3, 5: 0.2, 6: 0.
 /** 月ごとの風の強さの倍率(冬は風が強い。仮) */
 export const MONTH_WIND: Record<number, number> = { 3: 1.1, 4: 1, 5: 0.9, 6: 0.8, 7: 0.9, 8: 0.9, 9: 0.9, 10: 1, 11: 1.2, 12: 1.4, 1: 1.5 };
 /** 標高 4000m の気温(℃。手本の画面: 6月の 4318m で 11℃。ほかの月は仮) */
-export const MONTH_TEMP: Record<number, number> = { 3: 0, 4: 4, 5: 9, 6: 13, 7: 13, 8: 14, 9: 10, 10: 5, 11: 0, 12: -6, 1: -10 };
+export const MONTH_TEMP: Record<number, number> = { 3: 0, 4: 4, 5: 13, 6: 13, 7: 13, 8: 14, 9: 13, 10: 10, 11: 0, 12: -6, 1: -10 };
 
 /**
  * 天気ごとの効き方(S101〜S106。向きは手本どおり、数は仮)。
