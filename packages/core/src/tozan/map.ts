@@ -243,13 +243,13 @@ export function shortest(m: TMountain, from: string, to: string): TLink[] | null
   return path;
 }
 
-/** ルートの道具の目安(S73・S185): 登攀セット・登壁セットの数 */
+/** ルートの道具の目安(S73・S185): 登攀セット・登壁セットの数。頂上に接する区間は工作しないので数えない */
 export function routeKits(m: TMountain, keys: string[]): { rope: number; wall: number } {
   const k = { rope: 0, wall: 0 };
   for (let i = 1; i < keys.length; i++) {
     let cur = keys[i - 1]!;
     for (const l of shortest(m, cur, keys[i]!)!) {
-      k[TERRAIN[linkTerrain(m, l, cur)].kit] += Math.max(1, Math.ceil(linkM(m, l) / 50));
+      if (l.a !== m.summit && l.b !== m.summit) k[TERRAIN[linkTerrain(m, l, cur)].kit] += Math.max(1, Math.ceil(linkM(m, l) / 50));
       cur = otherEnd(l, cur);
     }
   }

@@ -147,7 +147,7 @@ describe('計画', () => {
     const kits = bcInfo(m, 'BCS').routes;
     expect(p.buy.rope).toBe(Math.max(...kits.map((r) => r.kits.rope)));
     // お金が足りないときは食料の日数を減らして合わせる
-    p.money = { ...p.money, sponsor: 400000 };
+    p.money = { ...p.money, sponsor: 380000 };
     expect(autoBuy(p).ok).toBe(true);
     expect(budget(p).rest).toBeGreaterThanOrEqual(0);
     expect(expectedDays(p)).toBeLessThan(40);

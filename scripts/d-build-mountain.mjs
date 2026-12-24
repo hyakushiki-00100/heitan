@@ -24,7 +24,7 @@ const mountain1 = {
       routes: [
         { color: 'red', name: '南稜', keys: ['BCS', 'JS1', 'JS2', 'JS3', 'JS4', 'JT', 'SUM'], diff: '最低', fall: 1, aval: 1, wind: 2, rock: 1, note: '長いが危ないところは少ない。氷河の上はスノーブリッジの近道があるが、崩れやすい' },
         { color: 'blue', name: '南東の氷河', keys: ['BCS', 'JS1', 'JE1', 'JE2', 'JS4', 'JT', 'SUM'], diff: '低', fall: 1, aval: 3, wind: 1, rock: 1, note: 'セラックの下は雪崩に注意。東の溝は行き止まり' },
-        { color: 'green', name: '南壁', keys: ['BCS', 'JS1', 'JS2', 'JG1', 'JG2', 'JT', 'SUM'], diff: '中', fall: 3, aval: 2, wind: 1, rock: 4, note: '岩壁とスラブが続く。登壁の高い隊員が要る。落石が多い' },
+        { color: 'green', name: '南壁', keys: ['BCS', 'JS1', 'JS2', 'JG1', 'JG2', 'JT', 'SUM'], diff: '高', fall: 3, aval: 2, wind: 1, rock: 4, note: '岩壁とスラブが続く。登壁の高い隊員が要る。落石が多い' },
       ],
     },
     {

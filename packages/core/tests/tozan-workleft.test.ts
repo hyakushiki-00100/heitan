@@ -31,8 +31,10 @@ describe('工作の残り', () => {
     s.known.push(...links);
     s.roads.push({ id: 'r0', from: 'BCS', to: 'SUM', links, confirmed: true });
     const before = workLeft(s);
-    const total = path.reduce((a, l) => a + linkM(m, l), 0);
-    const kits = path.reduce((a, l) => a + Math.ceil(linkM(m, l) / KIT_M), 0);
+    // 頂上に接する最後の区間は工作しない(頂上へはアタックでだけ入れる)
+    const work = path.slice(0, -1);
+    const total = work.reduce((a, l) => a + linkM(m, l), 0);
+    const kits = work.reduce((a, l) => a + Math.ceil(linkM(m, l) / KIT_M), 0);
     expect(before.rope.m + before.wall.m).toBe(Math.round(total));
     expect(before.rope.kits + before.wall.kits).toBe(kits);
     // 10セット持たせて工作させる

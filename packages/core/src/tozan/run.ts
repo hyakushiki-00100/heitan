@@ -926,13 +926,19 @@ export function confirmRoad(s: RunState, id: string): R {
   return OK;
 }
 const confirmedLinks = (s: RunState): Set<string> => new Set(s.roads.filter((r) => r.confirmed).flatMap((r) => r.links));
+/** 工作できるつながり: 確定した道のうち、頂上に接する区間を除いたもの。頂上へはアタックでだけ入れるので、工作は手前で止まる(S164・S206) */
+const workLinks = (s: RunState): Set<string> => {
+  const ok = confirmedLinks(s);
+  for (const l of linksAt(s.mountain, s.mountain.summit)) ok.delete(linkId(l));
+  return ok;
+};
 /**
  * 工作の残り(S72・S73 の画面の助け): 確定した道のうち工作の済んでいない長さと、要るセットの数を道具ごとに。
  * 地形は低い方の端から見る(工作は上へ進む)。セットは1つのつながりごとに 50m で切り上げ、使った分を引く(work と同じ数え方)
  */
 export function workLeft(s: RunState): Record<'rope' | 'wall', { m: number; kits: number }> {
   const out = { rope: { m: 0, kits: 0 }, wall: { m: 0, kits: 0 } };
-  for (const id of confirmedLinks(s)) {
+  for (const id of workLinks(s)) {
     const l = s.mountain.links.find((x) => linkId(x) === id);
     if (!l) continue;
     const len = linkM(s.mountain, l);
@@ -979,7 +985,7 @@ export function orderWork(s: RunState, teamId: string, at: string): R {
  * 工作の済んだ確定した道だけを、BC から遠ざかる向きにたどる。いちばん近い所を選ぶ(同じならより高い所)
  */
 function pathToWork(s: RunState, at: string): string[] | null {
-  const ok = confirmedLinks(s);
+  const ok = workLinks(s);
   const links = (p: string) => linksAt(s.mountain, p).filter((l) => ok.has(linkId(l)));
   const done = (l: TLink) => (s.worked[linkId(l)] ?? 0) >= linkM(s.mountain, l) - 1e-6;
   // BC からの道のり(確定した道)
@@ -1016,7 +1022,7 @@ function pathToWork(s: RunState, at: string): string[] | null {
 }
 /** 次に工作するつながり: 確定していて、工作が済んでいないもの。登る向き(先の地点が高い)を選ぶ(仮) */
 function nextWork(s: RunState, at: string, came: string | null): TLink | null {
-  const ok = confirmedLinks(s);
+  const ok = workLinks(s);
   const cands = linksAt(s.mountain, at).filter((l) => ok.has(linkId(l)) && otherEnd(l, at) !== came && (s.worked[linkId(l)] ?? 0) < linkM(s.mountain, l) - 1e-6);
   if (!cands.length) return null;
   return cands.reduce((a, b) => (pointOf(s.mountain, otherEnd(b, at)).alt > pointOf(s.mountain, otherEnd(a, at)).alt ? b : a));
@@ -1835,7 +1841,9 @@ function work(s: RunState, t: Team): void {
         // 確定したルートの先端まで工作した: 知らせて、自分で帰還する(S223。手本「これ以上先の登攀ルートは未定です。帰還します」)
         log(s, `${teamName(s, t)}: 工作が終わった(${pointOf(s.mountain, t.at).alt}m)`);
         t.order = null;
-        report(s, t, 'この先のルートはまだ確定していない。帰還する');
+        const ok = confirmedLinks(s);
+        const under = linksAt(s.mountain, t.at).some((l) => otherEnd(l, t.at) === s.mountain.summit && ok.has(linkId(l)));
+        report(s, t, under ? '頂上の手前まで工作した。この先はアタックで登る。帰還する' : 'この先のルートはまだ確定していない。帰還する');
         if (t.at !== t.home) {
           const r = orderHome(s, t.id);
           if (!r.ok) log(s, `${teamName(s, t)}: 帰還できない(${r.why})`);

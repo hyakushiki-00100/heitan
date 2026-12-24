@@ -27,6 +27,7 @@ import {
   team,
   teamAbility,
   tick,
+  workLeft,
 } from '../src/tozan/run';
 
 const m = m0 as unknown as TMountain;
@@ -242,6 +243,37 @@ describe('工作', () => {
     expect(end).toBe('JS1');
     expect(text).toMatch(/まだ確定していない。帰還する/);
     expect(team(s, t.id)!.at).toBe('BCS');
+  });
+
+  it('S164・S206 工作は頂上の手前で止まる(頂上へはアタックでだけ入れる)', () => {
+    const s = setup();
+    const t = pair(s, { carry: 100, climb: 95, wall: 95 }, 4);
+    confirmTo(s, m.summit);
+    // 頂上に接する区間のほかは工作済みにする
+    const last = m.links.filter((l) => l.a === m.summit || l.b === m.summit).map(linkId);
+    for (const l of m.links) if (!last.includes(linkId(l))) s.worked[linkId(l)] = linkM(m, l);
+    expect(orderWork(s, t.id, 'JT').ok).toBe(false);
+    expect(workLeft(s)).toEqual({ rope: { m: 0, kits: 0 }, wall: { m: 0, kits: 0 } });
+    // 頂上直下の1つ前の区間を残すと、そこだけ工作して帰る
+    const path = shortest(m, 'JT', m.summit)!;
+    const prev = path[path.length - 2]!;
+    delete s.worked[linkId(prev)];
+    carry(s, t, 'rope', 20);
+    expect(orderWork(s, t.id, 'JT').ok).toBe(true);
+    const seen = new Set<string>();
+    const texts: string[] = [];
+    for (let i = 0; i < 4000 && team(s, t.id)?.order; i++) {
+      while (s.asks.length) {
+        texts.push(s.asks[0]!.text ?? '');
+        answer(s, 0, reply(s.asks[0]!));
+      }
+      runUntilStop(s, 1);
+      seen.add(team(s, t.id)!.at);
+      if (texts.some((x) => /頂上の手前まで工作した/.test(x))) break;
+    }
+    expect(texts.join()).toMatch(/頂上の手前まで工作した。この先はアタックで登る/);
+    expect(seen.has(m.summit)).toBe(false);
+    for (const id of last) expect(s.worked[id] ?? 0).toBe(0);
   });
 
   it('S74 持っている道具を使い切ると止まって指示を待つ', () => {
