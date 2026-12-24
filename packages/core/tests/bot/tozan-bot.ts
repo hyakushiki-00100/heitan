@@ -99,7 +99,8 @@ export interface TozanRow {
 
 const LAST_DAY = 60;
 const HARD_DAY = 90;
-const BAD_ALT = 700;
+/** 慣れた高さより、これだけ高い所までは登る(m)。BC の 770m 上にある最初のキャンプ適地へ、すぐ行ける大きさ */
+const BAD_ALT = 800;
 
 /** アドバイスのルートを、分かれ道ごとの並びにする */
 export function stopsOf(m: TMountain, keys: string[]): string[] {
@@ -112,6 +113,13 @@ export function stopsOf(m: TMountain, keys: string[]): string[] {
     }
   }
   return out.filter((id, i) => i === 0 || isStop(m, id));
+}
+
+/** アドバイスのルートの地点を、BC から頂上まで全部並べる(分かれ道でない地点も) */
+export function pathOf(m: TMountain, keys: string[]): string[] {
+  const out = [keys[0]!];
+  for (let i = 0; i + 1 < keys.length; i++) for (const l of shortest(m, keys[i]!, keys[i + 1]!)!) out.push(otherEnd(l, out[out.length - 1]!));
+  return out;
 }
 
 export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; state: RunState } {
@@ -134,10 +142,14 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
   const route = m.bcs.find((b) => b.id === c.bc)!.routes[c.route]!;
   const stops = stopsOf(m, route.keys);
   const alt = (id: string) => pointOf(m, id).alt;
-  // キャンプ: 前のキャンプより 600m 以上高く、テントを張れる所(頂上は除く)
+  const path = pathOf(m, route.keys);
+  const pos = (id: string) => path.indexOf(id);
+  // キャンプ: テントを2張以上張れるいちばん高い所と、そこから下へ 600m 以上離れた所(分かれ道でなくてもよい)
   const camps: string[] = [];
-  for (const id of stops.slice(1, -1)) if (pointOf(m, id).tent >= 2 && alt(id) - alt(camps[camps.length - 1] ?? s.bc) >= 600) camps.push(id);
+  for (const id of path.slice(1, -1).reverse()) if (pointOf(m, id).tent >= 2 && alt(id) - alt(s.bc) >= 600 && (!camps.length || alt(camps[0]!) - alt(id) >= 600)) camps.unshift(id);
   const top = camps[camps.length - 1] ?? s.bc;
+  /** この高さまで体が慣れたら、頂上へ向かってよい */
+  const ready = alt(m.summit) - 900;
   let quit: TozanRow['end'] | null = null;
   let stranded = false;
   let heavy = false;
@@ -150,7 +162,8 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
   const at = (id: string) => s.stock[id];
   const lvOf = (x: RMember) => Math.max(x.ams, x.fbLv, x.inj, x.ill ? 2 : 0);
   const accOf = (t: Team) => Math.min(...teamMembers(s, t).filter((x) => !isDown(x)).map((x) => x.acc), 9999);
-  const reach = (i: number) => stops.slice(1, i + 1).every((id, k) => segKnown(stops[k]!, id));
+  /** その地点まで、分かっている道で行けるか(近道・回り道のどちらでもよい) */
+  const reach = (to: string) => knownPath(s, s.bc, to) !== null;
   /** 2つの分かれ道の間の道が見つかっているか */
   function segKnown(a: string, b: string): boolean {
     return s.roads.some((r) => (r.from === a && r.to === b) || (r.from === b && r.to === a));
@@ -182,8 +195,8 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
   };
   /** 夕方に帰る先: 行き先から見ていちばん近い、分かっているキャンプ */
   const homeFor = (t: Team, to: string): void => {
-    const i = stops.indexOf(to);
-    const best = [...s.camps].filter((id) => stops.indexOf(id) >= 0 && (i < 0 || stops.indexOf(id) <= i)).sort((a, b) => alt(b) - alt(a))[0] ?? s.bc;
+    const i = pos(to);
+    const best = [...s.camps].filter((id) => pos(id) >= 0 && (i < 0 || pos(id) <= i)).sort((a, b) => alt(b) - alt(a))[0] ?? s.bc;
     setHome(s, t.id, best);
   };
   const tired = (t: Team) => teamMembers(s, t).some((x) => x.stamina < (careful ? 60 : 30) || x.sleep < 45 || x.life < (careful ? 60 : 30));
@@ -221,7 +234,7 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
     doneDay ||= day(s.min);
     if (day(s.min) > doneDay + 14) return false;
     const inCamp = s.camps.includes(t.at);
-    const next = [...s.camps].filter((id) => id !== s.bc).sort((a, b) => stops.indexOf(b) - stops.indexOf(a))[0];
+    const next = [...s.camps].filter((id) => id !== s.bc).sort((a, b) => pos(b) - pos(a))[0];
     if (!inCamp || !next) return false;
     if (t.at !== s.bc) {
       for (const k of [...ITEMS, 'meal'] as const) take(t, k, 99);
@@ -301,7 +314,7 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
     const tasks: Record<string, () => boolean> = {
       attack: () => {
         if (f < stops.length - 1 || !s.camps.includes(top) || t.at !== top) return false;
-        if (careful && (acc < alt(m.summit) - 900 || ms.some((x) => x.stamina < 80) || now > 7 * 60)) return false;
+        if (careful && (acc < ready || ms.some((x) => x.stamina < 80) || now > 7 * 60)) return false;
         if (badDay(t, m.summit)) return false;
         for (const r of s.roads) if (!r.confirmed && stops.includes(r.from) && stops.includes(r.to)) confirmRoad(s, r.id);
         dropAll(t);
@@ -312,7 +325,7 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
       scout: () => f < stops.length - 1 && !busyWith('scout', t) && go(stops[f]!, () => orderScout(s, t.id, stops[f]!)),
       camp: () => {
         const next = camps.find((id) => !s.camps.includes(id));
-        if (!next || !reach(stops.indexOf(next)) || busyWith('camp', t) || !okAlt(next) || badDay(t, next)) return false;
+        if (!next || !reach(next) || busyWith('camp', t) || !okAlt(next) || badDay(t, next)) return false;
         if (t.goods.tent < 1) {
           if ((at(t.at)?.tent ?? 0) < 1) return t.at !== s.bc && inCamp ? orderBC(s, t.id).ok : false;
           dropAll(t);
@@ -339,6 +352,8 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
         for (const r of s.roads) if (!r.confirmed && stops.includes(r.from) && stops.includes(r.to)) confirmRoad(s, r.id);
         // 下から順に、工作の残っている分かれ道の間を探す
         for (let i = 0; i < f; i++) {
+          // 頂上へはアタックで入る。頂上直下の工作はしない
+          if (stops[i + 1] === m.summit) break;
           const road = s.roads.find((r) => (r.from === stops[i] && r.to === stops[i + 1]) || (r.to === stops[i] && r.from === stops[i + 1]))!;
           const left = road.links.filter((id) => (s.kitsUsed[id] ?? 0) === 0);
           if (!left.length) continue;
@@ -355,11 +370,13 @@ export function playTozan(c: TozanCase): { row: TozanRow; failures: string[]; st
         }
         return false;
       },
-      // 体を慣らす: 登ってよい高さでいちばん上のキャンプへ。そこにもういれば、少し上の分かれ道まで登って戻る
+      // 体を慣らす: 登ってよい高さでいちばん上のキャンプへ。そこにもういれば、少し上の分かっている地点まで登って戻る
       acc: () => {
         const c1 = [...camps].reverse().find((id) => s.camps.includes(id) && okAlt(id) && (at(id)?.pack ?? 0) >= 2);
         if (c1 && t.at !== c1 && alt(c1) > alt(t.at)) return go(c1, () => orderMove(s, t.id, c1, 'キャンプ移動'));
-        const up = stops.slice(0, f + 1).reverse().find((id) => id !== m.summit && alt(id) > acc + 50 && alt(id) > alt(t.at) && okAlt(id));
+        // もう頂上へ向かえるほど慣れていれば、上り下りせず休んで好天を待つ
+        if (acc >= ready && f === stops.length - 1) return false;
+        const up = path.slice(0, pos(stops[f]!) + 1).reverse().find((id) => id !== m.summit && alt(id) > acc + 50 && alt(id) > alt(t.at) && okAlt(id) && reach(id));
         return !!up && go(up, () => orderMove(s, t.id, up));
       },
     };
