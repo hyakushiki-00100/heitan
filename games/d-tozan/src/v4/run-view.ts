@@ -2,6 +2,7 @@
 // キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気・天気(1f)・アタック・合流・撤収・結果(作戦日誌・ゴミ・余剰)。番号は docs/d-checklist.md。
 import { type TMountain, isStop, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
 import { ailmentTerm, reading, term } from './glossary';
+import { pentagon } from './pentagon';
 import { terrainImage } from './terrain';
 import { type Tip, type Tutor, nextTip, tipBox } from './tutorial';
 import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
@@ -474,7 +475,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return `<h2>${teamName(s, t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
       ${heading(s, t) ? `<p class="head"><b>${esc(headText(t))}</b></p>` : ''}
       <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・${term('帰還先')} ${esc(pname(t.home))}</p>
-      <dl class="ab">${[
+      <div class="abil">${pentagon(ab)}<dl class="ab">${[
         ['速度', `<span class="${ab.speedLoaded < RULES.speedWarn ? 'warn' : ''}">${ab.speedLoaded}</span>`],
         ['登壁', `${ab.wall}`],
         ['探査', `${ab.scout}`],
@@ -483,7 +484,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         ['総荷重量', `<span class="${ab.load > ab.cap ? 'warn' : ''}">${Math.round(ab.load)}kg</span>`],
       ]
         .map(([name, v]) => `<div><dt>${term(name!)}</dt><dd>${v}</dd></div>`)
-        .join('')}</dl>
+        .join('')}</dl></div>
       ${t.order ? `<p class="k">いまの速さ ${Math.round(speedNow(s, t))}m/時</p>` : ''}
       ${ab.speedLoaded < RULES.speedWarn ? `<p class="warn">速度が${RULES.speedWarn}を切っています。荷を減らすと速くなります。</p>` : ''}
       ${over ? `<p class="warn">人数が統率の上限(${ab.leadCap}人)を超えています。帰還・BC帰還・停止だけできます。編成で隊を分けてください。</p>` : ''}

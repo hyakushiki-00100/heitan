@@ -191,3 +191,11 @@ button.on, button.primary { background: var(--ink); color: #fff; border-color: v
 .lesson { border: 2px solid var(--blue); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; background: var(--panel); }
 .lesson p { margin: 0 0 6px; }
 .teach { max-width: 360px; margin: 0 auto; }
+
+/* 隊の能力: 五角形と数 */
+.abil { display: grid; grid-template-columns: 148px minmax(0, 1fr); gap: 8px; align-items: center; }
+.abil .ab { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.penta { width: 148px; height: 116px; display: block; }
+.penta .grid { fill: none; stroke: var(--line); stroke-width: 1; }
+.penta .val { fill: var(--blue); fill-opacity: 0.28; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
+.penta text { font-size: 11px; fill: var(--sub); }
