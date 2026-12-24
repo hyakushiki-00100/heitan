@@ -26,6 +26,7 @@ import {
   setBuy,
   setJoin,
   startProblems, rankOf } from '../../../../packages/core/src/tozan/plan';
+import { setupGlossary, term } from './glossary';
 import { TITLE_MENU } from './menu';
 import { startOperation } from './run-view';
 import { terrainImage } from './terrain';
@@ -33,6 +34,10 @@ import { type RunState, startRun } from '../../../../packages/core/src/tozan/run
 import { type Campaign, type YearRecord, bcCounts, closeYear, evaluationOf, firstSummit, openMountains, isCampaign, newCampaign, planOf, recruit, rename, upgradeCampaign, yearsOf } from '../../../../packages/core/src/tozan/campaign';
 import { awardsOf, clipOf, counts, titleOf } from '../../../../packages/core/src/tozan/record';
 import { loadJson, saveJson } from '../../../../packages/platform/src/storage';
+
+/** 表の見出しの能力: 押すと用語の説明 */
+const STAT_TH = STATS.map((s) => `<th class="num">${term(s === 'stamina' ? '持久力' : STAT_NAME[s], STAT_NAME[s])}</th>`).join('');
+const EXP_TH = `<th class="num">${term('高所経験', '高所')}</th>`;
 
 /** 山の並び(S171 山の段階。1番目が易しい) */
 const MOUNTAINS = [m0, m1] as unknown as TMountain[];
@@ -128,7 +133,7 @@ function recordView(): string {
 
 /** 隊員の編集(タイトルの「隊員の編集」。名前を変える S15) */
 function rosterView(): string {
-  const head = `<tr><th>名前</th><th class="num">年齢</th><th class="num">年目</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th><th>ランク</th><th></th></tr>`;
+  const head = `<tr><th>名前</th><th class="num">年齢</th><th class="num">年目</th>${STAT_TH}${EXP_TH}<th>ランク</th><th></th></tr>`;
   const rows = campaign.roster
     .map(
       (mb) => `<tr><td>${esc(mb.name)}</td><td class="num">${mb.age}</td><td class="num">${mb.years}</td>${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td class="num">${mb.exp}</td><td>${rankOf(mb)}</td>
@@ -155,7 +160,7 @@ function resultAwards(s: RunState): string {
 function newYearView(): string {
   const r = lastYear;
   const names = (xs: string[]) => (xs.length ? xs.map(esc).join('・') : 'なし');
-  const head = `<tr><th>名前</th><th class="num">年齢</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th>ランク</th><th></th></tr>`;
+  const head = `<tr><th>名前</th><th class="num">年齢</th>${STAT_TH}<th>ランク</th><th></th></tr>`;
   const rows = campaign.applicants
     .map(
       (mb) => `<tr><td>${esc(mb.name)}</td><td class="num">${mb.age}</td>${STATS.map((s) => `<td class="num">${mb.stats[s]}</td>`).join('')}<td>${rankOf(mb)}</td>
@@ -164,10 +169,10 @@ function newYearView(): string {
     .join('');
   return `<h2>${campaign.year}年目(新年度)</h2>
     ${r ? `<table><tr><th>去年の登頂</th><td>${r.summits}隊(${names(r.summiters)})</td></tr>
-      <tr><th>山に残したゴミ</th><td>${r.garbageKg}kg</td></tr>
+      <tr><th>山に残した${term('ゴミ')}</th><td>${r.garbageKg}kg</td></tr>
       <tr><th>重傷で隊を去った</th><td>${names(r.out)}</td></tr>
       <tr><th>引退した</th><td>${names(r.retired)}</td></tr>
-      <tr><th>今年の協賛金</th><td class="num">${yen(campaign.sponsor)}</td></tr>
+      <tr><th>今年の${term('協賛金')}</th><td class="num">${yen(campaign.sponsor)}</td></tr>
       <tr><th>繰越し金</th><td class="num">${yen(campaign.carry)}</td></tr>
       <tr><th>隊の評価</th><td>${evaluationOf(campaign).grade}/15・${esc(campaign.titles[campaign.titles.length - 1]!.name)}${campaign.titles[campaign.titles.length - 1]!.year === r.year ? ' <b>(称号が上がった)</b>' : ''}</td></tr></table>` : ''}
     <h3>隊員募集</h3><p class="k">登録 ${campaign.roster.length}/${ROSTER_MAX} 人。応募 ${campaign.applicants.length}人。</p>
@@ -239,7 +244,7 @@ function bcView(): string {
       <table><tr><th>BC の標高</th><td class="num">${i.alt}m</td><th>予想の標高差</th><td class="num">${i.heightDiff}m</td></tr>
       <tr><th>予想のルート総距離</th><td class="num">${i.routeM.toLocaleString('ja-JP')}m</td><th>作戦・登頂</th><td class="num">${bcCounts(campaign, mountain.id, plan.bc).ops}回・${bcCounts(campaign, mountain.id, plan.bc).summits}回</td></tr></table>
       <h3>ルート</h3><div class="scroll"><table>
-      <tr><th>ルート</th><th>難易度</th><th>滑落</th><th>雪崩</th><th>強風</th><th>落石</th><th>距離</th><th>登攀</th><th>登壁</th></tr>${rows}</table></div>
+      <tr><th>ルート</th><th>難易度</th><th>${term('滑落')}</th><th>${term('雪崩')}</th><th>強風</th><th>${term('落石')}</th><th>距離</th><th>${term('登攀セット', '登攀')}</th><th>${term('登壁セット', '登壁')}</th></tr>${rows}</table></div>
       <p class="k">距離と道具(セットの数)は目安です。実際の道は探査で見つけます。</p>`;
   }
   return `<div class="bcs mts">${ms}</div><h2>${esc(mountain.name)}(${pointOf(mountain, mountain.summit).alt}m)</h2>
@@ -259,7 +264,7 @@ function monthView(): string {
 
 /** P4 計画3: 隊員 */
 function partyView(): string {
-  const head = `<tr><th>参加</th><th>名前</th>${STATS.map((s) => `<th class="num">${STAT_NAME[s]}</th>`).join('')}<th class="num">高所</th><th>ランク</th><th class="num">年齢</th><th class="num">年目</th></tr>`;
+  const head = `<tr><th>参加</th><th>名前</th>${STAT_TH}${EXP_TH}<th>ランク</th><th class="num">年齢</th><th class="num">年目</th></tr>`;
   const rows = plan.roster
     .map((mb) => {
       const on = plan.party.includes(mb.id);
@@ -281,7 +286,7 @@ function budgetView(): string {
   const items = ITEMS.map((k) => {
     const it = ITEM[k];
     const q = plan.buy[k];
-    return `<tr><td>${it.name}</td><td class="num">${yen(it.price)}</td><td class="num">${it.kg}kg</td>
+    return `<tr><td>${k === 'level' ? term('整地', it.name) : term(it.name)}</td><td class="num">${yen(it.price)}</td><td class="num">${it.kg}kg</td>
       <td><span class="qty"><button type="button" class="small" data-buy="${k}" data-d="-10">−10</button><button type="button" class="small" data-buy="${k}" data-d="-1">−</button>
       <input type="number" min="0" step="1" value="${q}" data-set="${k}" aria-label="${it.name}の数">
       <button type="button" class="small" data-buy="${k}" data-d="1">＋</button><button type="button" class="small" data-buy="${k}" data-d="10">＋10</button></span></td>
@@ -291,7 +296,7 @@ function budgetView(): string {
   return `<h2>予算</h2>
     <div class="cols"><div class="box"><h3>収入</h3><table>
       <tr><td>隊員積立金(${n}人)</td><td class="num">${yen(b.fund)}</td></tr>
-      <tr><td>協賛金</td><td class="num">${yen(b.sponsor)}</td></tr>
+      <tr><td>${term('協賛金')}</td><td class="num">${yen(b.sponsor)}</td></tr>
       <tr><td>繰越し金</td><td class="num">${yen(b.carry)}</td></tr>
       <tr><th>計</th><th class="num">${yen(b.income)}</th></tr></table>
       <h3>支出</h3><table>
@@ -403,4 +408,5 @@ document.addEventListener('change', (e) => {
   if (t.dataset.set) buyBy(t.dataset.set as Item, Math.floor(Number(t.value) || 0));
 });
 
+setupGlossary(document.getElementById('top')!);
 render();

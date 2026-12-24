@@ -1,6 +1,7 @@
 // D 登山(作り直し)の作戦の画面(第1期 1c〜1e): 時計・地図・隊の窓・編成・命令・無線の連絡・探査・確定・工作・地点の窓・
 // キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気・天気(1f)・アタック・合流・撤収・結果(作戦日誌・ゴミ・余剰)。番号は docs/d-checklist.md。
 import { type TMountain, isStop, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
+import { ailmentTerm, reading, term } from './glossary';
 import { terrainImage } from './terrain';
 import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
 import { summaryOf } from '../../../../packages/core/src/tozan/record';
@@ -107,6 +108,14 @@ type View = 'near' | 'all' | 'zoom';
 const VIEWS: Record<View, string> = { near: 'いまの範囲', all: '山全体', zoom: '隊を拡大' };
 const MENUS = { route: 'ルート', carry: '運搬', camp: 'キャンプ', move: '移動', special: '特殊' } as const;
 type Menu = keyof typeof MENUS;
+/** 命令の分類を開いたときに、説明を引ける用語 */
+const MENU_TERMS: Record<Menu, string[]> = {
+  route: ['探査', '確定', '工作'],
+  carry: ['運搬', '総荷重量'],
+  camp: ['帰還先', 'キャンプ設営', '整地'],
+  move: ['帰還先', 'BC'],
+  special: ['アタック', '合流', '捜索', '撤収'],
+};
 /** 数を決める命令 */
 const NEEDS_COUNT: Pick[] = ['camp', 'tentAdd', 'tentDel', 'level', 'carry'];
 
@@ -413,7 +422,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ],
     };
     const cats = (Object.keys(MENUS) as Menu[]).map((k) => `<button type="button" data-menu="${k}" class="${menu === k ? 'on' : ''}">${MENUS[k]}</button>`).join('');
-    return `<div class="orders cats">${cats}</div>${menu ? `<div class="orders sub">${items[menu]().join('')}</div>` : ''}`;
+    return `<div class="orders cats">${cats}</div>${menu ? `<div class="orders sub">${items[menu]().join('')}</div><p class="k">用語: ${MENU_TERMS[menu].map((x) => term(x)).join(' ')}</p>` : ''}`;
   }
   // 重傷で隊を去った人だけの隊は、山に残したまま撤収できる(S156。扱いは仮)
   const allHome = () => s.teams.every((u) => (!u.on && u.at === s.bc && !u.order) || teamMembers(s, u).every((x) => x.out));
@@ -432,8 +441,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         return `<div class="mem"><b>${star}${esc(mb.name)}</b>
           <span class="bars"><span class="bar" title="体力 ${Math.round(mb.life)}"><i style="width:${mb.life}%" class="${mb.life < 30 ? 'low' : ''}"></i></span>
           <span class="bar st" title="持久力 ${Math.round(mb.stamina)}"><i style="width:${mb.stamina}%" class="${mb.stamina < 20 ? 'low' : ''}"></i></span></span>
-          ${ailments(mb).length ? `<span class="ills">${isDown(mb) ? '<span class="ill ill3">意識なし</span>' : ''}${ailments(mb).map((x) => `<span class="ill ill${x.lv}">${x.name}</span>`).join('')}</span>` : ''}
-          <span class="k">満腹度 <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> 士気 <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b> 睡眠 <b class="${mb.sleep < RULES.sleepLow ? 'warn' : ''}">${Math.round(mb.sleep)}</b> 順応 <b>${Math.round(mb.acc)}</b>m・${STATS.map((k) => (eff(mb, k) < mb.stats[k] ? `${STAT_NAME[k]}<b class="warn">${eff(mb, k)}</b>` : `${STAT_NAME[k]}${mb.stats[k]}`)).join(' ')}</span><span class="fb">${btn}</span></div>`;
+          ${ailments(mb).length ? `<span class="ills">${isDown(mb) ? '<span class="ill ill3">意識なし</span>' : ''}${ailments(mb).map((x) => `<span class="ill ill${x.lv}">${ailmentTerm(x.name)}</span>`).join('')}</span>` : ''}
+          <span class="k">${term('満腹度')} <b class="${mb.full < 15 ? 'warn' : ''}">${Math.round(mb.full)}</b> ${term('士気')} <b class="${mb.morale < 30 ? 'warn' : ''}">${Math.round(mb.morale)}</b> ${term('睡眠')} <b class="${mb.sleep < RULES.sleepLow ? 'warn' : ''}">${Math.round(mb.sleep)}</b> ${term('順応')} <b>${Math.round(mb.acc)}</b>m・${STATS.map((k) => (eff(mb, k) < mb.stats[k] ? `${STAT_NAME[k]}<b class="warn">${eff(mb, k)}</b>` : `${STAT_NAME[k]}${mb.stats[k]}`)).join(' ')}</span><span class="fb">${btn}</span></div>`;
       })
       .join('');
     const here = s.stock[t.at];
@@ -450,7 +459,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
           : '';
         // 登攀・登壁セットは1つで 50m 工作できる(S72)。隊の数で何 m 分かを添える
         const reach = (k === 'rope' || k === 'wall') && t.goods[k] ? `<br><span class="k">隊の荷で約${t.goods[k] * KIT_M}m 工作できる</span>` : '';
-        return `<tr class="${editing ? 'gname' : ''}"><td>${STOCK_NAME(k)}<span class="k"> ${k === 'meal' ? 1 : ITEM[k].kg}kg</span>${reach}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td></tr>${ctl}`;
+        return `<tr class="${editing ? 'gname' : ''}"><td>${k === 'level' ? term('整地', STOCK_NAME(k)) : term(STOCK_NAME(k))}<span class="k"> ${k === 'meal' ? 1 : ITEM[k].kg}kg</span>${reach}</td><td class="num">${t.goods[k]}</td><td class="num">${t.on ? '' : here?.[k] ?? 0}</td></tr>${ctl}`;
       })
       .join('');
     const goodsTable = goodsRows
@@ -459,7 +468,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const goodsBox = `${oxyRow(t)}${editing ? `<p class="k">数を入れて「積む」「置く」。あと <b>${Math.max(0, Math.round(ab.cap - ab.load))}</b>kg 積める(運搬 ${ab.cap}kg)。${camp ? '' : '物資を置けるのはキャンプ(テントのある地点)と BC だけ。'}</p>${workLeftText()}` : ''}${goodsTable}`;
     return `<h2>${teamName(s, t)} <span class="k">${t.members.length}/${ab.leadCap}人</span></h2>
       ${heading(s, t) ? `<p class="head"><b>${esc(headText(t))}</b></p>` : ''}
-      <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・帰還先 ${esc(pname(t.home))}</p>
+      <p class="k">${esc(where(t))}(${pointOf(m, t.on ? t.on.from : t.at).alt}m)・${esc(doing(t))}・${term('帰還先')} ${esc(pname(t.home))}</p>
       <dl class="ab">${[
         ['速度', `<span class="${ab.speedLoaded < RULES.speedWarn ? 'warn' : ''}">${ab.speedLoaded}</span>`],
         ['登壁', `${ab.wall}`],
@@ -468,7 +477,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         ['運搬', `${ab.cap}kg`],
         ['総荷重量', `<span class="${ab.load > ab.cap ? 'warn' : ''}">${Math.round(ab.load)}kg</span>`],
       ]
-        .map(([name, v]) => `<div><dt>${name}</dt><dd>${v}</dd></div>`)
+        .map(([name, v]) => `<div><dt>${term(name!)}</dt><dd>${v}</dd></div>`)
         .join('')}</dl>
       ${t.order ? `<p class="k">いまの速さ ${Math.round(speedNow(s, t))}m/時</p>` : ''}
       ${ab.speedLoaded < RULES.speedWarn ? `<p class="warn">速度が${RULES.speedWarn}を切っています。荷を減らすと速くなります。</p>` : ''}
@@ -498,7 +507,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ? `<button type="button" class="small" data-oxy="1" ${t.goods.oxy ? '' : 'disabled'}>1本使う</button><button type="button" class="small" data-oxy="0" ${n ? '' : 'disabled'}>使用中止</button>`
       : '';
     if (!n && !t.goods.oxy) return '';
-    return `<p class="k">酸素 使用中 <b>${n}</b>本${n ? `(あと約${hrs.toFixed(1)}時間)` : ''}・予備 ${t.goods.oxy}本 ${btn}</p>`;
+    return `<p class="k">${term('酸素ボンベ', '酸素')} 使用中 <b>${n}</b>本${n ? `(あと約${hrs.toFixed(1)}時間)` : ''}・予備 ${t.goods.oxy}本 ${btn}</p>`;
   }
 
   /** 道の工作の進み具合(S71): 済んだ m / 全長 m */
@@ -560,7 +569,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     if (!pt) return '';
     const p = pointOf(m, pt);
     const gauge = (name: string, v: number) =>
-      `<span class="gauge" title="${name} ${v}%"><span class="k">${name}</span><span class="bar safe"><i style="width:${v}%"></i></span><span class="num">${v}%</span></span>`;
+      `<span class="gauge" title="${name} ${v}%"><span class="k">${term('安全度', name)}</span><span class="bar safe"><i style="width:${v}%"></i></span><span class="num">${v}%</span></span>`;
     const ways = m.links
       .filter((l) => (l.a === pt || l.b === pt) && s.known.includes(linkId(l)))
       .map((l) => {
@@ -568,15 +577,15 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         const high = low === l.a ? l.b : l.a;
         // 壁は、上りに要る登壁を出す(下りは誰でも通れる)
         const up = wallNeed(s, low, high);
-        return up.need ? `${up.ter}(上りに登壁${up.need})` : `${linkTerrain(m, l, pt!)}`;
+        return up.need ? `${term(up.ter)}(上りに登壁${up.need})` : term(linkTerrain(m, l, pt!));
       })
       .join('・');
-    return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${p.t}${p.good ? '・キャンプ適地' : ''}</span>
+    return `<div class="pt"><b>${esc(p.name ?? `${p.alt}m 地点`)}</b> <span class="k">${p.alt}m・${term(p.t)}${p.good ? `・${term('キャンプ適地')}` : ''}</span>
       <span class="k">風速 ${windAt(s, pt)}m/s 気温 ${tempAt(s, pt)}℃</span>
       <span class="k">${tentText(pt)}</span>
       ${s.camps.includes(pt) ? campLine(pt) : ''}
       ${gauge('雪崩の安全度', p.av)}${gauge('落石の安全度', p.rock)}
-      ${ways ? `<span class="k">分かっている道: ${esc(ways)}</span>` : ''}
+      ${ways ? `<span class="k">分かっている道: ${ways}</span>` : ''}
       <button type="button" class="small quiet" data-ptclose="1">閉じる</button></div>`;
   }
 
@@ -635,8 +644,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       <h3>登頂</h3><ul>${sums}</ul>
       <h3>成長の足跡</h3>${growthTable()}
       <h3>隊を離れた隊員</h3>${leftMembers(s).length ? `<ul>${leftMembers(s).map((x) => `<li>${esc(x.name)} ${x.left === 'out' ? '<span class="warn">重傷で隊を去った(二度と参加できない)</span>' : '重い障害で麓の病院へ'}</li>`).join('')}</ul>` : '<p>なし</p>'}
-      <h3>山に残したゴミ</h3>${e.garbageKg ? `<p class="warn">${e.garbageKg}kg(${e.garbage.map(esc).join('・')})</p><p class="warn">ゴミを残したので、来年の協賛金が減ります。</p>` : '<p>0kg</p>'}
-      <h3>余剰物資</h3><p>${e.surplusKg}kg <span class="k">(BC と隊の手元に残った物資。評価に入る)</span></p>
+      <h3>山に残した${term('ゴミ')}</h3>${e.garbageKg ? `<p class="warn">${e.garbageKg}kg(${e.garbage.map(esc).join('・')})</p><p class="warn">ゴミを残したので、来年の協賛金が減ります。</p>` : '<p>0kg</p>'}
+      <h3>${term('余剰物資')}</h3><p>${e.surplusKg}kg <span class="k">(BC と隊の手元に残った物資。評価に入る)</span></p>
       ${extra ? extra() : ''}
       <h3>作戦日誌</h3><ol class="journal">${journal}</ol>
       ${onNext ? '<div class="row"><button type="button" class="primary" data-next="1">次の年へ</button></div>' : ''}</div>`;
@@ -703,7 +712,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       : '';
     const views = (Object.keys(VIEWS) as View[]).map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}">${VIEWS[v]}</button>`).join('');
     app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}${view === 'zoom' && pan ? '<button type="button" data-view="zoom">隊に戻る</button>' : ''}</div>${notes()}</div>
-      <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>確定した道 <span class="lg work"></span>工作済み <span>▲ キャンプ</span></p><ol class="log">${logs}</ol></div>
+      <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>${term('確定', '確定した道')} <span class="lg work"></span>${term('工作', '工作済み')} <span>▲ キャンプ</span></p><ol class="log">${logs}</ol></div>
       <div class="side">${wide ? radio : ''}<div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
   }
   /** 時計を止めずに流した知らせ: 地図の端に、2時間前までの新しい3件(d-model-spec §5 #36) */
@@ -753,6 +762,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return STEP_MS[speed] / (night && !active ? NIGHT_X : 1);
   }
   function step(): void {
+    if (reading()) {
+      timer = window.setTimeout(step, 300);
+      return;
+    }
     const n = runUntilStop(s, 1);
     if (!n || s.asks.length) {
       // 作業の報告でない無線だけで止まったときは、返事のあと自動で再開する(U 2026-12-23)
