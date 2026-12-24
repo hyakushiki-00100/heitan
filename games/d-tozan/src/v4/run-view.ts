@@ -1,6 +1,6 @@
 // D 登山(作り直し)の作戦の画面(第1期 1c〜1e): 時計・地図・隊の窓・編成・命令・無線の連絡・探査・確定・工作・地点の窓・
 // キャンプ(設営・テント増設と撤去・整地)・運搬・満腹度と士気・天気(1f)・アタック・合流・撤収・結果(作戦日誌・ゴミ・余剰)。番号は docs/d-checklist.md。
-import { type TMountain, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
+import { type TMountain, isStop, linkId, linkM, linkTerrain, pointOf } from '../../../../packages/core/src/tozan/map';
 import { terrainImage } from './terrain';
 import { ITEM, ITEMS, type Item, RANKS, STATS, STAT_NAME } from '../../../../packages/core/src/tozan/plan';
 import { summaryOf } from '../../../../packages/core/src/tozan/record';
@@ -276,8 +276,8 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       const a = P(l.a);
       const b = P(l.b);
       const c = conf.has(id);
-      halo += line(a, b, 'var(--halo)', c ? 7 : 6);
-      g += line(a, b, 'var(--ink)', c ? 3 : 2, c ? '' : `stroke-dasharray="${6 * u} ${6 * u}"`);
+      halo += line(a, b, 'var(--halo)', c ? 7 : 4);
+      g += line(a, b, c ? 'var(--ink)' : 'var(--sub)', c ? 3 : 2, c ? '' : `stroke-dasharray="${6 * u} ${6 * u}"`);
       const w = s.worked[id] ?? 0;
       if (w > 0) {
         const f = Math.min(1, w / linkM(m, l));
@@ -288,7 +288,9 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
         done += line(from, [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f], 'var(--blue)', 6);
       }
     }
-    g = terrainImage(m) + halo + g + done;
+    // 引いた地図では、等高線を薄くし、道の途中の地点を小さくして、分かれ道・キャンプを目立たせる
+    const wideView = u > 0.42;
+    g = terrainImage(m, wideView ? 0.45 : 1) + halo + g + done;
     for (const id of shownPoints()) {
       const p = pointOf(m, id);
       const [x, y] = P(id);
@@ -297,42 +299,93 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       const mark = (picking === 'scout' && scoutable(s, id) ? ring(10, 'var(--green)') : '') + (id === pt ? ring(13, 'var(--red)') : '');
       const shape = camp
         ? `<path d="M ${x} ${y - 11 * u} L ${x + 10 * u} ${y + 7 * u} L ${x - 10 * u} ${y + 7 * u} Z" fill="${id === s.bc ? 'var(--ink)' : 'var(--red)'}" stroke="var(--halo)" stroke-width="${2 * u}"/>`
-        : `<circle cx="${x}" cy="${y}" r="${4.5 * u}" fill="var(--halo)" stroke="var(--ink)" stroke-width="${2 * u}"/>`;
+        : `<circle cx="${x}" cy="${y}" r="${(isStop(m, id) ? 5 : picking || id === pt ? 4 : wideView ? 2.4 : 3.4) * u}" fill="var(--halo)" stroke="var(--ink)" stroke-width="${(isStop(m, id) ? 2 : 1.5) * u}"/>`;
       g += `<g data-pt="${id}" style="cursor:pointer">${mark}${shape}<circle cx="${x}" cy="${y}" r="${13 * u}" fill="transparent"/>`;
-      if (p.name || camp) g += `<text x="${x - 13 * u}" y="${y + 4 * u}" text-anchor="end">${esc(p.name ?? '')} ${p.alt}m</text>`;
       g += '</g>';
     }
-    // 隊の札は地点から引き出し線で右にずらす(どの地点にいるか分かるように)。近い隊どうしは下へ並べる
-    const placed: { x: number; y: number; w: number }[] = [];
-    const spots = [...shownPoints()].map(P);
-    // 地名の文字も隠さない
-    for (const id of shownPoints()) {
-      const p = pointOf(m, id);
-      if (!p.name && !s.camps.includes(id)) continue;
-      const [px, py] = P(id);
-      const w = `${p.name ?? ''} ${p.alt}m`.length * 9 * u;
-      placed.push({ x: px - 13 * u - w, y: py - 12 * u, w });
+    // 地名と隊の札は、地点・道・ほかの文字にいちばん重ならない場所に置く
+    type Box = { x: number; y: number; w: number; h: number };
+    const placed: Box[] = [];
+    const dots = [...shownPoints()].map((id) => ({ p: P(id), r: (s.camps.includes(id) ? 11 : isStop(m, id) ? 7 : 4) * u }));
+    // 道は 6px おきの点で調べる
+    const trail: (readonly [number, number])[] = [];
+    for (const l of m.links) {
+      if (!k.has(linkId(l))) continue;
+      const [a, b] = [P(l.a), P(l.b)];
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / (6 * u)));
+      for (let i = 0; i <= n; i++) trail.push([a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n]);
     }
+    const cost = (b: Box): number => {
+      let c = 0;
+      if (b.x < f0.x || b.x + b.w > f0.x + f0.w || b.y < f0.y || b.y + b.h > f0.y + f0.h) c += 60;
+      // 左上の切り替えボタンの下も避ける
+      if (b.x < f0.x + 370 * u && b.y < f0.y + 46 * u) c += 60;
+      for (const { p, r } of dots) if (p[0] > b.x - r && p[0] < b.x + b.w + r && p[1] > b.y - r && p[1] < b.y + b.h + r) c += 40;
+      for (const [x, y] of trail) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) c += 3;
+      for (const q of placed) if (b.x < q.x + q.w && q.x < b.x + b.w && b.y < q.y + q.h && q.y < b.y + b.h) c += 100;
+      return c;
+    };
+    /** 候補は好ましい順。重なりが同じくらいなら前の候補 */
+    const away = (b: Box, [x, y]: readonly [number, number]) => Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.y - y, 0, y - b.y - b.h));
+    /** own を渡すと、ほかの地点の方が近い場所(どの地点の名前か紛らわしい)を避ける */
+    const mixed = (b: Box, own?: readonly [number, number]) => (own && dots.some(({ p }) => Math.hypot(p[0] - own[0], p[1] - own[1]) > u && away(b, p) < away(b, own)) ? 12 : 0);
+    const best = (boxes: Box[], own?: readonly [number, number]): { b: Box; c: number } => boxes.map((b, i) => ({ b, c: cost(b) + mixed(b, own) + i * 0.8 })).reduce((a, b) => (b.c < a.c ? b : a));
+    const textW = (t: string, big: number, small: number) => [...t].reduce((a, ch) => a + (ch.charCodeAt(0) < 256 ? small : big), 0) * u;
+    let names = '';
+    /** 地名を置く。must でない名前は、場所がなければ標高を省き、それでも重なるなら出さない(地点を押せば分かる) */
+    const putName = (id: string, must: boolean): void => {
+      const p = pointOf(m, id);
+      const [x, y] = P(id);
+      const h = 15 * u;
+      const boxes = (alt: boolean) => {
+        const w = textW(p.name ?? '', 12, 8) + (alt ? textW(` ${p.alt}m`, 11, 6.6) : 0) + 4 * u;
+        return [12, 24].flatMap((far) =>
+          [0, -12, 12, -22, 22].flatMap((dy) => [
+            { x: x - far * u - w, y: y - h / 2 + dy * u, w, h },
+            { x: x + far * u, y: y - h / 2 + dy * u, w, h },
+          ]),
+        );
+      };
+      let alt = true;
+      let at = best(boxes(true), [x, y]);
+      if (at.c >= 30 && p.name) {
+        const short = best(boxes(false), [x, y]);
+        if (short.c < at.c) [at, alt] = [short, false];
+        if (at.c >= 30 && !must) return;
+      }
+      placed.push(at.b);
+      const right = at.b.x > x;
+      names += `<text data-pt="${id}" style="cursor:pointer" x="${right ? at.b.x : at.b.x + at.b.w}" y="${at.b.y + 12 * u}" text-anchor="${right ? 'start' : 'end'}">${esc(p.name ?? '')}${alt ? `<tspan class="alt"> ${p.alt}m</tspan>` : ''}</text>`;
+    };
+    // 大事な順に置く: キャンプ・隊のいる地点・押した地点・頂上 → 隊の札 → 分かれ道 → 道の途中の名前
+    const named = [...shownPoints()].filter((id) => pointOf(m, id).name || s.camps.includes(id));
+    const key = new Set([...s.camps, ...s.teams.map((t) => t.at), m.summit, ...(pt ? [pt] : [])]);
+    for (const id of named) if (key.has(id)) putName(id, true);
+    // 隊の札は引き出し線でつなぐ
     for (const t of s.teams) {
       const [x, y] = teamXY(t);
       // 札に今の状態を出す(d-model-spec §5 #36)
       const name = `${teamName(s, t)}・${brief(t)}`;
-      const w = (name.length * 12 + 16) * u;
-      // 札は地点の印と他の札を隠さない場所に置く: 右上 → 右下 → 左 → さらに離す
-      const free = (tx: number, ty: number) =>
-        tx >= f0.x && tx + w <= f0.x + f0.w &&
-        !spots.some(([px, py]) => px > tx - 12 * u && px < tx + w + 12 * u && py > ty - 12 * u && py < ty + 36 * u) &&
-        !placed.some((q) => tx < q.x + q.w && q.x < tx + w && Math.abs(q.y - ty) < 27 * u);
-      const tries: [number, number][] = [];
-      for (const far of [28, 60, 96])
-        for (const dy of [-30, 8, -58, 36, -86, 64]) tries.push([x + far * u, y + dy * u], [x - far * u - w, y + dy * u]);
-      const [tx, ty] = tries.find(([a, b]) => free(a, b)) ?? [x + 28 * u, y - 30 * u];
+      const w = textW(name, 12, 9) + 16 * u;
+      const h = 24 * u;
+      const { b } = best(
+        [28, 60, 96].flatMap((far) =>
+          [-30, 8, -58, 36, -86, 64].flatMap((dy) => [
+            { x: x + far * u, y: y + dy * u, w, h },
+            { x: x - far * u - w, y: y + dy * u, w, h },
+          ]),
+        ),
+      );
+      placed.push(b);
+      const [tx, ty] = [b.x, b.y];
       const side = tx > x ? 1 : -1;
-      placed.push({ x: tx, y: ty, w });
       // 迷走中の隊は半透明で描く(S237)
       // 引き出し線と点は押せなくする(下の地点が押せるように)。地点を選んでいる間は札も押せなくする
       g += `<g data-tm="${t.id}" style="cursor:pointer"${picking ? ' pointer-events="none"' : ''}${t.lost ? ' opacity=".4"' : ''}>${line([x, y], [side > 0 ? tx : tx + w, ty + 12 * u], 'var(--ink)', 1.5, 'pointer-events="none"')}<circle cx="${x}" cy="${y}" r="${3.5 * u}" fill="var(--ink)" pointer-events="none"/><rect x="${tx}" y="${ty}" width="${w}" height="${24 * u}" rx="${4 * u}" fill="${t.id === sel ? 'var(--red)' : 'var(--ink)'}" stroke="var(--halo)" stroke-width="${2 * u}"/><text x="${tx + 8 * u}" y="${ty + 16.5 * u}" style="fill:#fff;stroke:none">${esc(name)}</text></g>`;
     }
+    for (const id of named) if (!key.has(id) && isStop(m, id)) putName(id, false);
+    for (const id of named) if (!key.has(id) && !isStop(m, id)) putName(id, false);
+    g += names;
     return `<svg class="map topo${view === 'zoom' ? ' pan' : ''}" style="--u:${u};aspect-ratio:${f0.w}/${f0.h}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }
 

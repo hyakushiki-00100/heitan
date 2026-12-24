@@ -135,10 +135,10 @@ function contours(H: Float32Array): string {
   return path(thin, 'rgba(40,80,120,.26)', 0.8) + path(bold, 'rgba(30,70,110,.55)', 1.3);
 }
 
-/** SVG の下地(座標は 40 + x * 920 の地図に合わせる) */
-export function terrainImage(m: TMountain): string {
+/** SVG の下地(座標は 40 + x * 920 の地図に合わせる)。faint: 等高線の濃さ */
+export function terrainImage(m: TMountain, faint = 1): string {
   const at = 40 + TERRAIN_FROM * 920;
   const size = TERRAIN_SPAN * 920;
   const t = terrain(m);
-  return t ? `<image href="${t.url}" x="${at}" y="${at}" width="${size}" height="${size}" preserveAspectRatio="none"/>${t.lines}` : '';
+  return t ? `<image href="${t.url}" x="${at}" y="${at}" width="${size}" height="${size}" preserveAspectRatio="none"/><g opacity="${faint}">${t.lines}</g>` : '';
 }
