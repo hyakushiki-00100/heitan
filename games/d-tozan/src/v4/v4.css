@@ -146,7 +146,9 @@ button.on, button.primary { background: var(--ink); color: #fff; border-color: v
 .map.topo { border: 0; border-radius: 0; aspect-ratio: 100 / 78; height: auto; background: #a9bdcb; }
 @media (max-width: 860px) { .map.topo { aspect-ratio: 100 / 115; } }
 .map.topo text { font-size: calc(12px * var(--u)); font-weight: 700; stroke: var(--halo); stroke-width: calc(4px * var(--u)); }
-.mapctl { position: absolute; left: 10px; top: 10px; display: flex; gap: 4px; }
+.map.topo.pan { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.map.topo.pan:active { cursor: grabbing; }
+.mapctl { position: absolute; left: 10px; top: 10px; display: flex; gap: 4px; flex-wrap: wrap; }
 .mapctl button { min-height: 32px; padding: 2px 12px; font-size: 13px; background: var(--panel); }
 .mapctl button.on { background: var(--ink); }
 .notes { position: absolute; left: 10px; bottom: 10px; margin: 0; padding: 4px 10px; list-style: none; max-width: calc(100% - 20px); font-size: 12px; background: rgb(255 255 255 / .88); border-radius: 8px; pointer-events: none; }

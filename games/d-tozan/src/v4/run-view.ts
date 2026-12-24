@@ -123,6 +123,12 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   let logShown = '';
   /** 地図の範囲: いまの範囲 / 山全体 / 選んでいる隊のまわりを拡大 */
   let view: View = 'near';
+  /** 「隊を拡大」で、地図を動かしたときの中心(地図の座標)。null なら選んでいる隊を追う */
+  let pan: [number, number] | null = null;
+  /** 地図を動かしている間は描き直さない(つかんだ地図が消えないように) */
+  let dragging = false;
+  /** 動かした直後の「押した」は、地点を選んだことにしない */
+  let dragged = false;
   /** 開いている命令の分類(手本の5分類: ルート・運搬・キャンプ・移動・特殊) */
   let menu: Menu | null = null;
   /** 描き直した後に見せる所 */
@@ -245,9 +251,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     const bh = Math.max(least, Math.max(...ys) - Math.min(...ys));
     // 左に地点の名、右に隊の札の余白を空ける
     const k = Math.min((W - (view === 'all' ? 60 : 190)) / bw, (H - (view === 'all' ? 40 : 100) - 44) / bh);
-    const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
+    let cx = (Math.max(...xs) + Math.min(...xs)) / 2;
     // 左上の切り替えボタンに地点が隠れないよう、上を 44px 空ける
-    const cy = (Math.max(...ys) + Math.min(...ys)) / 2 - 22 / k;
+    let cy = (Math.max(...ys) + Math.min(...ys)) / 2 - 22 / k;
+    if (view === 'zoom' && pan) [cx, cy] = pan;
     return { x: cx - W / k / 2, y: cy - H / k / 2, w: W / k, h: H / k, u: 1 / k };
   }
 
@@ -326,7 +333,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       // 引き出し線と点は押せなくする(下の地点が押せるように)。地点を選んでいる間は札も押せなくする
       g += `<g data-tm="${t.id}" style="cursor:pointer"${picking ? ' pointer-events="none"' : ''}${t.lost ? ' opacity=".4"' : ''}>${line([x, y], [side > 0 ? tx : tx + w, ty + 12 * u], 'var(--ink)', 1.5, 'pointer-events="none"')}<circle cx="${x}" cy="${y}" r="${3.5 * u}" fill="var(--ink)" pointer-events="none"/><rect x="${tx}" y="${ty}" width="${w}" height="${24 * u}" rx="${4 * u}" fill="${t.id === sel ? 'var(--red)' : 'var(--ink)'}" stroke="var(--halo)" stroke-width="${2 * u}"/><text x="${tx + 8 * u}" y="${ty + 16.5 * u}" style="fill:#fff;stroke:none">${esc(name)}</text></g>`;
     }
-    return `<svg class="map topo" style="--u:${u};aspect-ratio:${f0.w}/${f0.h}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
+    return `<svg class="map topo${view === 'zoom' ? ' pan' : ''}" style="--u:${u};aspect-ratio:${f0.w}/${f0.h}" viewBox="${f0.x} ${f0.y} ${f0.w} ${f0.h}" role="img" aria-label="${esc(m.name)}の俯瞰図">${g}</svg>`;
   }
 
   /** 帰り道に、いまの隊では登れない壁があるときの注意(尾根を越えて帰るとき) */
@@ -607,6 +614,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
   }
 
   function render(): void {
+    if (dragging) return;
     const t = team(s, sel) ?? s.teams[0]!;
     sel = t.id;
     if (s.ended) {
@@ -634,7 +642,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       ? `<div class="asks">${okOnly > 1 ? `<button type="button" class="okall" data-okall="1">知らせ${okOnly}件をまとめて了解</button>` : ''}${s.asks.map(askBox).join('')}</div>`
       : '';
     const views = (Object.keys(VIEWS) as View[]).map((v) => `<button type="button" data-view="${v}" class="${view === v ? 'on' : ''}">${VIEWS[v]}</button>`).join('');
-    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}</div>${notes()}</div>
+    app.innerHTML = `${logShown ? `<textarea readonly rows="8" class="logdump">${esc(logShown)}</textarea>` : ''}${wd}${wide ? '' : radio}<div class="op"><div><div class="mapbox">${mapSvg()}<div class="mapctl">${views}${view === 'zoom' && pan ? '<button type="button" data-view="zoom">隊に戻る</button>' : ''}</div>${notes()}</div>
       <p class="legend k"><span class="lg dash"></span>見つけた道 <span class="lg conf"></span>確定した道 <span class="lg work"></span>工作済み <span>▲ キャンプ</span></p><ol class="log">${logs}</ol></div>
       <div class="side">${wide ? radio : ''}<div class="tabs">${tabs}</div><p class="msg warn" role="status">${esc(msg)}</p>${pointBox()}${teamBox(t)}${roadBox()}</div></div>`;
   }
@@ -724,7 +732,43 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     return best;
   }
 
+  // 「隊を拡大」の地図は、つかんで動かせる(U 2026-12-24)
+  app.onpointerdown = (e) => {
+    const svg = (e.target as Element).closest<SVGSVGElement>('svg.map.pan');
+    if (!svg || !e.isPrimary || e.button !== 0) return;
+    const box = svg.viewBox.baseVal;
+    const [x0, y0, w, h] = [box.x, box.y, box.width, box.height];
+    const u = w / svg.getBoundingClientRect().width;
+    const inMap = (v: number) => Math.max(40, Math.min(960, v));
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      const [dx, dy] = [ev.clientX - e.clientX, ev.clientY - e.clientY];
+      if (!dragging && Math.hypot(dx, dy) < 6) return;
+      dragging = true;
+      pan = [inMap(x0 + w / 2 - dx * u), inMap(y0 + h / 2 - dy * u)];
+      svg.setAttribute('viewBox', `${pan[0] - w / 2} ${pan[1] - h / 2} ${w} ${h}`);
+    };
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (!dragging) return;
+      dragging = false;
+      dragged = true;
+      // 指を離した直後に来る click を捨ててから描き直す
+      window.setTimeout(() => {
+        dragged = false;
+        render();
+      }, 0);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  };
+
   app.onclick = top.onclick = (e) => {
+    if (dragged) return;
     let el = (e.target as Element).closest<HTMLElement | SVGElement>('[data-menu],[data-okall],[data-run],[data-speed],[data-copylog],[data-tm],[data-o],[data-pt],[data-ans],[data-lead],[data-split],[data-to],[data-g],[data-cf],[data-ptclose],[data-form],[data-join],[data-wdok],[data-wdno],[data-oxy],[data-search],[data-next],[data-view]');
     // 地図の上は、印が重なっていても、押した場所にいちばん近い地点を選ぶ(隊の札を押したときは隊)
     const near = el?.dataset.tm ? null : nearestPoint(e);
@@ -732,7 +776,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
     if (!el) return;
     const d = el.dataset;
     if (d.next && s.ended && onNext) {
-      app.onclick = top.onclick = null;
+      app.onclick = top.onclick = app.onpointerdown = null;
       onNext();
       return;
     }
@@ -772,7 +816,10 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       } catch {
         // 保存できなくても遊べる
       }
-    } else if (d.view) view = d.view as View;
+    } else if (d.view) {
+      view = d.view as View;
+      pan = null;
+    }
     else if (d.copylog) void copyLog();
     else if (d.run) {
       autoResume = false;
@@ -783,6 +830,7 @@ export function startOperation(s: RunState, app: HTMLElement, top: HTMLElement, 
       }
     } else if (d.tm) {
       sel = d.tm;
+      pan = null;
       picking = null;
       joining = false;
       searching = false;
