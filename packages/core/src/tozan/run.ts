@@ -240,6 +240,8 @@ export const RULES = {
   /** 能力の伸び = 切り捨て(√練習量 × growRate)、1回の遠征で growMax まで(手本は1回で +2〜+9 程度) */
   growRate: 1,
   growMax: 9,
+  /** 山で働いた隊員は、使わなかった能力もこれだけ伸びる(手本の「各能力 +2〜+9」。2026-12-24 ユーザー決定) */
+  growBase: 2,
   /** アタックの練習量の倍率(S187「頂上近くからの連続アタックで育てる」) */
   attackPractice: 2,
   /** 高所経験値: 標高 expFrom m より上に1時間いると、(標高 − expFrom)÷ 1000 × expRate 溜まる */
@@ -2380,6 +2382,7 @@ function practice(s: RunState, t: Team, go: boolean): void {
 }
 /**
  * 撤収のあと、能力が伸びる(S13・S241・P9)。伸び = 切り捨て(√練習量)、1回で9まで、上限99。
+ * 山で働いた隊員は、使わなかった能力も2伸びる(d-model-spec §5 #49)。BC にいただけで何もしなかった隊員は伸びない
  * 重傷で隊を去った人は伸びない(二度と参加できない)。病院へ送られた人は、それまでの分だけ伸びる(仮)
  */
 function grow(s: RunState): Growth[] {
@@ -2389,8 +2392,9 @@ function grow(s: RunState): Growth[] {
     const b = s.before[m.id] ?? { stats: { ...m.stats }, exp: m.exp };
     const before = { ...b.stats };
     const rankBefore = rankOf({ ...m, stats: before, exp: b.exp });
+    const base = STATS.some((k) => m.work[k] > 0) ? RULES.growBase : 0;
     for (const k of STATS) {
-      const g = Math.min(RULES.growMax, Math.floor(Math.sqrt(m.work[k]) * RULES.growRate));
+      const g = Math.min(RULES.growMax, Math.max(base, Math.floor(Math.sqrt(m.work[k]) * RULES.growRate)));
       m.stats[k] = Math.min(STAT_MAX, before[k] + g);
     }
     m.exp = Math.round(m.exp);

@@ -150,6 +150,21 @@ describe('高所経験値', () => {
 });
 
 describe('成長の足跡(S13・S14・S241)', () => {
+  it('山で働いた隊員は、使わなかった能力も2伸びる。よく使った能力は9まで。何もしなかった隊員は伸びない', () => {
+    const s = setup();
+    const [a, b] = s.members;
+    for (const x of s.members) for (const k of STATS) x.work[k] = 0;
+    a!.work.scout = 25;
+    a!.work.climb = 400;
+    a!.work.carry = 1;
+    expect(withdraw(s).ok).toBe(true);
+    const up = (id: string) => {
+      const g = s.ended!.growth.find((x) => x.id === id)!;
+      return Object.fromEntries(STATS.map((k) => [k, g.after[k] - g.before[k]]));
+    };
+    expect(up(a!.id)).toEqual({ life: 2, stamina: 2, carry: 2, scout: 5, climb: 9, wall: 2, dodge: 2, lead: 2 });
+    expect(Object.values(up(b!.id)).every((v) => v === 0)).toBe(true);
+  });
   it('撤収すると、練習量に応じて能力が伸びる(1回で9まで、上限99)。前→後とランクが残る', () => {
     const s = setup();
     const [a, b, c] = s.members;
